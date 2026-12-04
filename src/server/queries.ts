@@ -47,8 +47,10 @@ type RawFilterRow = {
  * Compile + run a filter set and return the matching ids in order — every
  * one of them, without loading the rows. What the pager and the agent
  * connector's search build on (a total, then a page).
- * No session check: callers are the `runFilter` action (which gates on
- * the cookie) and the agent connector (which gates on its token).
+ * No session check: callers are pages and actions that have already
+ * checked the cookie, and the agent connector, which checks its token.
+ * It is deliberately not reachable as a server action — its arguments
+ * are trusted to be a parsed filter and a known sort.
  */
 export function filterContactIds(
   filter: FilterSet,

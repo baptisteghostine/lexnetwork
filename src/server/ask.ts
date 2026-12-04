@@ -27,9 +27,8 @@ import { DAY_MS } from "@/lib/cadence/engine";
 import { interactionLabelFull } from "@/lib/prep/build";
 import { aiEnabled, callAi } from "@/server/ai-client";
 import { listCustomFields } from "@/server/custom-fields";
-import { listGroups, listTags } from "@/server/queries";
+import { executeFilter, listGroups, listTags } from "@/server/queries";
 import { searchContacts, searchNotes } from "@/server/search";
-import { runFilter } from "@/server/views";
 
 // Ask your network (SPEC §11, rewritten 2026-09-26 as the iterative Ask).
 // Three to four model calls with the database in between:
@@ -144,7 +143,7 @@ async function runPlan(
   };
 
   for (const [i, filter] of plan.filters.entries()) {
-    const result = await runFilter(filter, { now, limit: FILTER_LIMIT });
+    const result = executeFilter(filter, { now, limit: FILTER_LIMIT });
     for (const r of rankWarmFirst(result.contacts)) add(r);
     steps.push({ kind: "filter", label: describeFilter(plan, i), hits: result.total });
   }

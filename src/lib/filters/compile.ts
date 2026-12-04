@@ -276,19 +276,25 @@ function compileClause(
 }
 
 function orderBy(sort: SortSpec): string {
+  // The direction is written into the SQL, so it is never the caller's
+  // text: anything but "desc" is ascending. (A `sort` that reached here
+  // unchecked once let `dir` carry a whole expression.)
+  const dir = sort.dir === "desc" ? "DESC" : "ASC";
   switch (sort.key) {
+    case "company":
+      return `c.company COLLATE NOCASE ${dir}, c.display_name COLLATE NOCASE ASC`;
+    case "recent":
+      return `c.created_at ${dir}`;
+    case "lastInteraction":
+      return `c.last_interaction_at ${dir === "ASC" ? "ASC NULLS FIRST" : "DESC NULLS LAST"}`;
+    case "nextTouch":
+      return `c.next_touch_at ${dir === "ASC" ? "ASC NULLS LAST" : "DESC NULLS LAST"}`;
     case "name":
+    default:
       // Contacts with no name display their email or phone; a name sort
       // that put "+1310…" above "Aala" opened the list on 500 numbers.
-      return `(COALESCE(c.first_name, '') = '' AND COALESCE(c.last_name, '') = '') ASC, c.display_name COLLATE NOCASE ${sort.dir}`;
-    case "company":
-      return `c.company COLLATE NOCASE ${sort.dir}, c.display_name COLLATE NOCASE ASC`;
-    case "recent":
-      return `c.created_at ${sort.dir}`;
-    case "lastInteraction":
-      return `c.last_interaction_at ${sort.dir === "asc" ? "ASC NULLS FIRST" : "DESC NULLS LAST"}`;
-    case "nextTouch":
-      return `c.next_touch_at ${sort.dir === "asc" ? "ASC NULLS LAST" : "DESC NULLS LAST"}`;
+      // Also the answer to a sort key this function does not know.
+      return `(COALESCE(c.first_name, '') = '' AND COALESCE(c.last_name, '') = '') ASC, c.display_name COLLATE NOCASE ${dir}`;
   }
 }
 

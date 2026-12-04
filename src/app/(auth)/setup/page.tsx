@@ -25,10 +25,22 @@ export default function SetupPage() {
       <AuthForm
         action={setupPasswordAction}
         fields={[
+          ...(process.env.ROLO_SETUP_TOKEN
+            ? [
+                {
+                  name: "setupCode",
+                  label: "Setup code",
+                  type: "text" as const,
+                  autoComplete: "off" as const,
+                  autoFocus: true,
+                  hint: "The code this server was started with — it proves this Rolo is yours to set up.",
+                },
+              ]
+            : []),
           {
             name: "password",
             label: "Password",
-            autoFocus: true,
+            autoFocus: !process.env.ROLO_SETUP_TOKEN,
             autoComplete: "new-password",
           },
           {

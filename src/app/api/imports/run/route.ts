@@ -15,6 +15,7 @@ import {
 import { parseVcards } from "@/lib/imports/vcard";
 import { getSetting, setSetting } from "@/lib/settings";
 import { executeImport } from "@/server/import-engine";
+import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
 
 const TMP_DIR = path.join(DATA_DIR, "imports", "tmp");
 
@@ -30,6 +31,14 @@ const runInput = z.object({
 export async function POST(req: NextRequest) {
   if (!(await isAuthenticated())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  // A page on another origin must not be able to post here with the
+  // owner's cookie, and nothing is buffered that already says it is too big.
+  if (isCrossSiteRequest(req.headers)) {
+    return NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
+  }
+  if (declaresOversizeBody(req.headers, 1024 * 1024)) {
+    return NextResponse.json({ error: "request too large" }, { status: 413 });
   }
   const parsed = runInput.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

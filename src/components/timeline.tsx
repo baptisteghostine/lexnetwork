@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { createNoteAction, deleteInteractionAction } from "@/server/notes";
 import type { TimelineItem } from "@/server/queries";
 import { useFormatDate } from "@/components/timezone-context";
+import { isInlineImage } from "@/lib/notes/attachments";
 
 /** SPEC §2/§9: email rows carry an "open in Gmail" link built from the
  * stored thread id — there is no body to show, only a way back to it. */
@@ -204,7 +205,7 @@ export function Timeline({
                     filename: a.filename,
                     mime: a.mime,
                     url: `/api/attachments/${a.id}`,
-                    isImage: a.mime.startsWith("image/"),
+                    isImage: isInlineImage(a.mime),
                   }))}
                   createdAt={item.note.createdAt}
                   startInEdit={false}
@@ -234,7 +235,7 @@ export function Timeline({
                     filename: a.filename,
                     mime: a.mime,
                     url: `/api/attachments/${a.id}`,
-                    isImage: a.mime.startsWith("image/"),
+                    isImage: isInlineImage(a.mime),
                   }))}
                   createdAt={item.note.createdAt}
                   startInEdit={item.note.id === newestNoteId}

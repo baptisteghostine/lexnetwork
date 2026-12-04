@@ -24,8 +24,7 @@ import {
   type SortSpec,
 } from "@/lib/filters/types";
 import { now as currentTime } from "@/lib/time";
-import { listGroups, listTags } from "@/server/queries";
-import { runFilter } from "@/server/views";
+import { executeFilter, listGroups, listTags } from "@/server/queries";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 
@@ -101,7 +100,7 @@ export default async function ContactsPage({
   const offset = (pageNum - 1) * PAGE_LIMIT;
 
   const nowMs = currentTime();
-  const { contacts: rows, total, warnings } = await runFilter(filter, {
+  const { contacts: rows, total, warnings } = executeFilter(filter, {
     now: nowMs,
     sort: sortSpec(sortParam),
     limit: PAGE_LIMIT,

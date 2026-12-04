@@ -15,7 +15,10 @@ export function parseCsv(input: string): CsvTable {
   let i = 0;
 
   const endField = () => {
-    record.push(field);
+    // A leading apostrophe before a formula character is a spreadsheet's
+    // "this is text" mark — Rolo's own export writes it (export/build.ts
+    // guardCell) and so do careful people. It is not part of the value.
+    record.push(/^'[=@+\-\t\r]/.test(field) ? field.slice(1) : field);
     field = "";
   };
   const endRecord = () => {

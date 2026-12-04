@@ -6,29 +6,8 @@ import { z } from "zod";
 
 import { db } from "@/db/client";
 import { views } from "@/db/schema";
-import {
-  parseFilterSet,
-  type FilterSet,
-  type SortSpec,
-} from "@/lib/filters/types";
+import { parseFilterSet } from "@/lib/filters/types";
 import { requireAuth } from "@/lib/auth";
-import { executeFilter, type FilterRunResult } from "@/server/queries";
-
-// ---------- executor ----------
-
-/**
- * Compile + run a filter set against the live DB. The work is
- * `executeFilter` (src/server/queries.ts) — this is the session-gated
- * door to it for pages and other actions (SPEC §14: an export of a
- * "use server" file is an endpoint, so the logic itself lives elsewhere).
- */
-export async function runFilter(
-  filter: FilterSet,
-  opts: { now: number; sort?: SortSpec; limit?: number; offset?: number }
-): Promise<FilterRunResult> {
-  await requireAuth();
-  return executeFilter(filter, opts);
-}
 
 // ---------- views CRUD ----------
 

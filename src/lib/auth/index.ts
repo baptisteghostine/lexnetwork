@@ -3,7 +3,7 @@ import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { getPasswordHash } from "./password-gate";
+import { getPasswordHash, getSessionGeneration } from "./password-gate";
 import {
   createSessionToken,
   SESSION_COOKIE,
@@ -20,6 +20,8 @@ export {
   attemptPassword,
   getLoginThrottle,
   getPasswordHash,
+  getSessionGeneration,
+  revokeAllSessions,
   setLoginThrottle,
   setPasswordHash,
 } from "./password-gate";
@@ -28,7 +30,7 @@ export async function isAuthenticated(): Promise<boolean> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return false;
-  return verifySessionToken(token, getSessionSecret());
+  return verifySessionToken(token, getSessionSecret(), Date.now(), getSessionGeneration());
 }
 
 /** Call at the top of every protected page/action. Redirects when not usable. */
@@ -44,7 +46,7 @@ export async function startSession(): Promise<void> {
   // via X-Forwarded-Proto. Mark the cookie Secure exactly then; a plain
   // http LAN/dev deployment still gets a working login.
   const proto = (await headers()).get("x-forwarded-proto") ?? "";
-  jar.set(SESSION_COOKIE, createSessionToken(getSessionSecret()), {
+  jar.set(SESSION_COOKIE, createSessionToken(getSessionSecret(), Date.now(), getSessionGeneration()), {
     httpOnly: true,
     sameSite: "lax",
     path: "/",

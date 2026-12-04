@@ -2,7 +2,7 @@
 // (or null), produce the exact writes/conflicts per SPEC §8's rules.
 // Pure — identity lookup and application live in src/server/imports.ts.
 
-import { normalizeEmail } from "@/lib/contacts/normalize";
+import { normalizeEmail, safeWebUrl } from "@/lib/contacts/normalize";
 import type {
   FieldConflict,
   FieldWrite,
@@ -173,13 +173,21 @@ function dedupeEmails(emails: ImportRow["emails"]): ImportRow["emails"] {
   });
 }
 
+/**
+ * The links a row brings, once each — and only web addresses. Every
+ * import passes through here, so this is where a vCard's `javascript:`
+ * URL is dropped and its "www.acme.com" gains a scheme.
+ */
 function dedupeSocials(socials: ImportRow["socials"]): ImportRow["socials"] {
   const seen = new Set<string>();
-  return socials.filter((s) => {
-    if (seen.has(s.url)) return false;
-    seen.add(s.url);
-    return true;
-  });
+  const out: ImportRow["socials"] = [];
+  for (const s of socials) {
+    const url = safeWebUrl(s.url);
+    if (url === null || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ ...s, url });
+  }
+  return out;
 }
 
 function digits(s: string): string {

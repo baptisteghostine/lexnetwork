@@ -14,6 +14,7 @@ import {
 } from "@/lib/imports/mapping";
 import { parseVcards } from "@/lib/imports/vcard";
 import { getSetting } from "@/lib/settings";
+import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const TMP_DIR = path.join(DATA_DIR, "imports", "tmp");
@@ -38,6 +39,14 @@ function cleanStaleUploads(): void {
 export async function POST(req: NextRequest) {
   if (!(await isAuthenticated())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  // A page on another origin must not be able to post here with the
+  // owner's cookie, and nothing is buffered that already says it is too big.
+  if (isCrossSiteRequest(req.headers)) {
+    return NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
+  }
+  if (declaresOversizeBody(req.headers, MAX_BYTES + 64 * 1024)) {
+    return NextResponse.json({ error: "file too large" }, { status: 413 });
   }
   const form = await req.formData().catch(() => null);
   const file = form?.get("file");

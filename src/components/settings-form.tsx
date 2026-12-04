@@ -391,8 +391,9 @@ export function NotificationSettings({ initial }: { initial: AppSettings }) {
               <Input
                 name="smtpPass"
                 type="password"
-                defaultValue={initial.smtpPass}
-                placeholder="password"
+                defaultValue=""
+                autoComplete="new-password"
+                placeholder={initial.smtpPassSet ? "saved — type to replace" : "password"}
                 aria-label="SMTP password"
               />
               <Input

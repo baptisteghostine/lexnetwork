@@ -96,9 +96,27 @@ export type LinkedInArchiveFiles = {
   profile: string | null;
 };
 
-/** Case-insensitive basename lookup across the ZIP (files may be nested). */
+const ARCHIVE_FILES = new Set(["connections.csv", "messages.csv", "profile.csv"]);
+/** No real export comes near this; a file that claims more is not one. */
+export const ARCHIVE_FILE_MAX_BYTES = 300 * 1024 * 1024;
+
+/**
+ * Case-insensitive basename lookup across the ZIP (files may be nested).
+ * Only the three files Rolo reads are ever inflated, and none past a
+ * size no real export reaches: a few megabytes of zip can otherwise
+ * unpack to gigabytes and take the whole server down with it.
+ */
 export function extractArchiveFiles(zip: Uint8Array): LinkedInArchiveFiles {
-  const entries = unzipSync(zip);
+  const entries = unzipSync(zip, {
+    filter: (file) => {
+      const base = file.name.split("/").pop()?.toLowerCase() ?? "";
+      if (!ARCHIVE_FILES.has(base)) return false;
+      if (file.originalSize > ARCHIVE_FILE_MAX_BYTES) {
+        throw new Error(`${base} in this ZIP is larger than any LinkedIn export — it was not opened.`);
+      }
+      return true;
+    },
+  });
   const out: LinkedInArchiveFiles = {
     connections: null,
     messages: null,

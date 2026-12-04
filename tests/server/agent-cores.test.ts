@@ -541,7 +541,9 @@ describe("the server actions are still gated", () => {
     const reminders = await import("@/server/reminders");
     const contactActions = await import("@/server/contacts");
     const gate = "a core asked for a session";
-    await expect(views.runFilter({ v: 1, clauses: [] }, { now: NOW })).rejects.toThrow(gate);
+    // The list filter is no longer an action at all: its arguments went
+    // into SQL, so it is reachable only from code that built them.
+    expect("runFilter" in views).toBe(false);
     await expect(
       notes.logInteractionAction(id, { kind: "manual", title: "x", occurredAt: NOW })
     ).rejects.toThrow(gate);

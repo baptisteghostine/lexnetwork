@@ -10,6 +10,7 @@ import {
   recomputeNoteContacts,
   syncNoteMentions,
 } from "@/server/note-sync";
+import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
 
 const saveInput = z.object({ bodyMd: z.string().max(200_000) });
 
@@ -27,6 +28,14 @@ export async function PUT(
   const note = db.select().from(notes).where(eq(notes.id, noteId)).get();
   if (!note) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  // A page on another origin must not be able to post here with the
+  // owner's cookie, and nothing is buffered that already says it is too big.
+  if (isCrossSiteRequest(req.headers)) {
+    return NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
+  }
+  if (declaresOversizeBody(req.headers, 2 * 1024 * 1024)) {
+    return NextResponse.json({ error: "note too large" }, { status: 413 });
   }
   const parsed = saveInput.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

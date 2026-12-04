@@ -36,6 +36,7 @@ import {
   updateContactFieldAction,
 } from "@/server/contacts";
 import { cn } from "@/lib/utils";
+import { safeWebUrl } from "@/lib/contacts/normalize";
 
 export type ContactRow = {
   id: number;
@@ -423,7 +424,7 @@ export function ContactsList({
               {c.links.slice(0, 3).map((l) => (
                 <a
                   key={l.url}
-                  href={l.url}
+                  href={safeWebUrl(l.url) ?? undefined}
                   target="_blank"
                   rel="noreferrer"
                   title={l.url.replace(/^https?:\/\/(www\.)?/, "")}

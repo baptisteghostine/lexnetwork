@@ -440,8 +440,9 @@ export function executeLinkedInImport(opts: {
   let files;
   try {
     files = extractArchiveFiles(opts.zip);
-  } catch {
-    return { error: "That file doesn't look like a ZIP archive." };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    return { error: message.includes("larger than any LinkedIn export") ? message : "That file doesn't look like a ZIP archive." };
   }
   if (!files.connections) {
     return {

@@ -30,6 +30,7 @@ import {
   deriveDisplayName,
   isValidBirthday,
   normalizeEmail,
+  safeWebUrl,
 } from "@/lib/contacts/normalize";
 import { toE164 } from "@/lib/imports/phone";
 import { getSetting } from "@/lib/settings";
@@ -45,7 +46,20 @@ const phoneRow = z.object({
 });
 const socialRow = z.object({
   platform: z.enum(["linkedin", "twitter", "github", "website", "other"]),
-  url: z.string().trim().url(),
+  // A web address only (and "www.acme.com" gains its https://): the link
+  // is rendered as something to click, so it may not be a script.
+  url: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((value, ctx) => {
+      const url = safeWebUrl(value);
+      if (url === null) {
+        ctx.addIssue({ code: "custom", message: "is not a web address" });
+        return z.NEVER;
+      }
+      return url;
+    }),
 });
 
 const contactPayload = z.object({

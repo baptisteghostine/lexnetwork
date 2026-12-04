@@ -12,7 +12,10 @@ type Field = {
   label: string;
   autoFocus?: boolean;
   /** "new-password" on first-run setup, "current-password" when logging in. */
-  autoComplete?: "new-password" | "current-password";
+  autoComplete?: "new-password" | "current-password" | "off";
+  /** Anything that is not a password — the setup code — is shown as typed. */
+  type?: "password" | "text";
+  hint?: string;
 };
 
 export function AuthForm({
@@ -33,11 +36,12 @@ export function AuthForm({
           <Input
             id={f.name}
             name={f.name}
-            type="password"
+            type={f.type ?? "password"}
             autoFocus={f.autoFocus}
             autoComplete={f.autoComplete ?? "current-password"}
             required
           />
+          {f.hint ? <p className="text-xs text-muted-foreground">{f.hint}</p> : null}
         </div>
       ))}
       {state.error ? (

@@ -40,10 +40,34 @@ export function* tableJsonChunks(
   yield "[";
   let first = true;
   for (const row of db.prepare(`SELECT * FROM "${table}"`).iterate()) {
-    yield `${first ? "" : ","}\n  ${JSON.stringify(row)}`;
+    const safe = table === "settings" ? exportableSetting(row as { key: string; value: string }) : row;
+    if (safe === null) continue;
+    yield `${first ? "" : ","}\n  ${JSON.stringify(safe)}`;
     first = false;
   }
   yield "\n]\n";
+}
+
+/**
+ * Settings that are keys to something, not data: the password hash, the
+ * tokens the browser extension and the collector sign in with, the
+ * OAuth client secrets, the mail password. An export is a file that ends
+ * up in Downloads and cloud drives; it carries what the owner knows, not
+ * what lets someone else in. A restore sets these again.
+ */
+const SECRET_SETTING = /^(auth\.|.*\.token$|.*client_secret$)/;
+
+export function exportableSetting(row: { key: string; value: string }): { key: string; value: string } | null {
+  if (SECRET_SETTING.test(row.key)) return null;
+  if (row.key === "smtp") {
+    try {
+      const smtp = JSON.parse(row.value) as Record<string, unknown>;
+      return { key: row.key, value: JSON.stringify({ ...smtp, pass: "" }) };
+    } catch {
+      return null;
+    }
+  }
+  return row;
 }
 
 /**
@@ -85,9 +109,23 @@ export function restoreTableJson(
 // guesser already recognizes). Trailing columns are informational and
 // auto-map to "ignore".
 
-function csvCell(value: string | number | null | undefined): string {
+/**
+ * A cell a spreadsheet would run as a formula — a name or headline that
+ * starts with "=", "@", or a "+"/"-" that is not simply a number or a
+ * phone number — gets a leading apostrophe, which a spreadsheet shows as
+ * text. Much of this file came from other people's profiles. The CSV
+ * importer takes the apostrophe off again (`unguardCell`), so an export
+ * re-imports exactly.
+ */
+export function guardCell(s: string): string {
+  if (/^[=@\t\r]/.test(s)) return `'${s}`;
+  if (/^[+-]/.test(s) && !/^[+-]?[\d\s().-]+$/.test(s)) return `'${s}`;
+  return s;
+}
+
+export function csvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  const s = guardCell(String(value));
   return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 

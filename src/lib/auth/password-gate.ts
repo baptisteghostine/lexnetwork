@@ -35,10 +35,29 @@ export function setLoginThrottle(state: LoginThrottleState): void {
   setSetting(LOGIN_THROTTLE_KEY, state);
 }
 
-/** A new password starts with a clean slate: any login lockout is lifted. */
+const SESSION_GENERATION_KEY = "auth.session_generation";
+
+/** The generation sessions are issued under and checked against (lib/auth/session.ts). */
+export function getSessionGeneration(): number {
+  const stored = getSetting<number>(SESSION_GENERATION_KEY);
+  return typeof stored === "number" && Number.isInteger(stored) && stored >= 0 ? stored : 0;
+}
+
+/** End every session there is: whoever holds a cookie has to sign in again. */
+export function revokeAllSessions(): void {
+  setSetting(SESSION_GENERATION_KEY, getSessionGeneration() + 1);
+}
+
+/**
+ * A new password starts with a clean slate: any login lockout is lifted,
+ * and — when it replaces an old one — every session that password opened
+ * is ended. A copied cookie must not outlive the password it came from.
+ */
 export function setPasswordHash(hash: string): void {
+  const replacing = getPasswordHash() !== undefined;
   setSetting(PASSWORD_HASH_KEY, hash);
   setLoginThrottle(NO_FAILURES);
+  if (replacing) revokeAllSessions();
 }
 
 export type PasswordAttempt =

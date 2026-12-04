@@ -54,6 +54,7 @@ import {
   type TimelineNote,
 } from "@/server/queries";
 import { ownerTimezone } from "@/lib/settings";
+import { safeWebUrl } from "@/lib/contacts/normalize";
 
 export const dynamic = "force-dynamic";
 
@@ -502,7 +503,9 @@ export default async function ContactPage({
                 {socials.map((s) => (
                   <a
                     key={s.id}
-                    href={s.url}
+                    // Older rows were stored unchecked: anything that is not a
+                    // web address is shown, not linked.
+                    href={safeWebUrl(s.url) ?? undefined}
                     target="_blank"
                     rel="noreferrer"
                     className="block truncate hover:underline"

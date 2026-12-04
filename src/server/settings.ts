@@ -41,6 +41,8 @@ export type AppSettings = {
   smtpSecure: boolean;
   smtpUser: string;
   smtpPass: string;
+  /** A mail password is stored. The password itself never leaves the server. */
+  smtpPassSet: boolean;
   smtpFrom: string;
   smtpTo: string;
 };
@@ -82,7 +84,10 @@ export async function readAppSettings(): Promise<AppSettings> {
     smtpPort: smtp.port ?? 587,
     smtpSecure: smtp.secure ?? false,
     smtpUser: smtp.user ?? "",
-    smtpPass: smtp.pass ?? "",
+    // Never sent to the browser: the form shows whether one is saved, and
+    // an empty field on save means "keep it".
+    smtpPass: "",
+    smtpPassSet: Boolean(smtp.pass),
     smtpFrom: smtp.from ?? "",
     smtpTo: smtp.to ?? "",
   };
@@ -230,7 +235,8 @@ export async function updateNotificationsAction(
     port: s.smtpPort,
     secure: s.smtpSecure,
     user: s.smtpUser,
-    pass: s.smtpPass,
+    // An empty field keeps the stored password; the form never holds it.
+    pass: s.smtpPass || (getSetting<{ pass?: string }>("smtp")?.pass ?? ""),
     from: s.smtpFrom,
     to: s.smtpTo,
   });

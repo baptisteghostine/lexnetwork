@@ -208,7 +208,18 @@ export function exportTextFromUpload(bytes: Uint8Array, fileName: string): { ok:
   try {
     // Only text is unpacked; photos and voice notes in the archive are
     // never read into memory.
-    entries = unzipSync(bytes, { filter: (file) => /\.txt$/i.test(file.name) && file.originalSize < 60 * 1024 * 1024 });
+    // …and only one text file: the chat itself, or failing that the
+    // first .txt. A zip of a thousand "small" text files is not an export.
+    let taken = false;
+    entries = unzipSync(bytes, {
+      filter: (file) => {
+        if (!/\.txt$/i.test(file.name) || file.originalSize >= 60 * 1024 * 1024) return false;
+        const isChat = /(^|\/)_chat\.txt$/i.test(file.name) || /WhatsApp Chat/i.test(file.name);
+        if (taken && !isChat) return false;
+        taken = true;
+        return true;
+      },
+    });
   } catch {
     return { ok: false, error: `${fileName || "The file"} could not be opened as a zip.` };
   }

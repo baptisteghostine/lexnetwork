@@ -35,10 +35,27 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "**": ["./node_modules/better-sqlite3/prebuilds/**"],
   },
+  // Every response: no guessing a file's type, no rendering inside
+  // another site's frame, no leaking full addresses (which carry contact
+  // ids) to sites linked from a note, HTTPS remembered once seen, and no
+  // camera, microphone or location for anything on the page. A full
+  // script policy is not here yet — it needs a nonce on every inline
+  // script Next emits (PLAN.md, going multi-user).
   // The connector's consent screen (SPEC §14) asks for the password; it
-  // must never render inside another site's frame.
+  // additionally sends no referrer at all.
   async headers() {
     return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Strict-Transport-Security", value: "max-age=15552000" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
       {
         source: "/oauth/authorize",
         headers: [

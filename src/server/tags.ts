@@ -66,7 +66,3 @@ export async function deleteTagAction(tagId: number): Promise<void> {
   revalidatePath("/tags");
   revalidatePath("/contacts");
 }
-
-export async function getTagColors(): Promise<readonly string[]> {
-  return TAG_COLORS;
-}
