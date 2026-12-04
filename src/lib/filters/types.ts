@@ -19,6 +19,13 @@ export type FilterClause =
       dim: "lastInteraction";
       op: "before" | "after" | "never";
       at?: number;
+      /**
+       * That many days before the moment the filter is run, instead of a
+       * fixed `at`. "Not spoken in 90+ days" saved as a view must mean 90
+       * days before whenever the view is opened — stored as a date, it
+       * meant "before the day I clicked" for ever after.
+       */
+      days?: number;
       /** op:"before" only — also match contacts never spoken to. Without
        * it, "Founders I haven't talked to in 90 days" silently drops the
        * founders with zero interactions. */
@@ -29,7 +36,13 @@ export type FilterClause =
   | { dim: "educationContains"; value: string }
   | { dim: "locationRadius"; lat: number; lng: number; km: number }
   | { dim: "hasLinkedin"; value: boolean }
-  | { dim: "createdAt"; from?: number; to?: number }
+  | {
+      dim: "createdAt";
+      from?: number;
+      to?: number;
+      /** From the start of the year the filter is run in ("Added this year"), instead of a fixed `from`. */
+      thisYear?: boolean;
+    }
   | { dim: "starred"; value: boolean }
   | { dim: "archived"; value: boolean }
   | { dim: "cadence"; value: "set" | "unset" }
@@ -78,6 +91,7 @@ function isValidClause(raw: unknown): raw is FilterClause {
       return (
         (c.op === "before" || c.op === "after" || c.op === "never") &&
         (c.at === undefined || isNum(c.at)) &&
+        (c.days === undefined || (isNum(c.days) && c.days >= 0 && c.days <= 36500)) &&
         (c.includeNever === undefined || isBool(c.includeNever))
       );
     case "titleContains":
@@ -98,7 +112,8 @@ function isValidClause(raw: unknown): raw is FilterClause {
     case "createdAt":
       return (
         (c.from === undefined || isNum(c.from)) &&
-        (c.to === undefined || isNum(c.to))
+        (c.to === undefined || isNum(c.to)) &&
+        (c.thisYear === undefined || isBool(c.thisYear))
       );
     case "cadence":
       return c.value === "set" || c.value === "unset";

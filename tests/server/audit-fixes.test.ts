@@ -699,3 +699,27 @@ describe("T14 — putting something off until tomorrow", () => {
     expect(one<{ snoozed_until: number }>("SELECT snoozed_until FROM reminders WHERE id = ?", id).snoozed_until).toBe(until);
   });
 });
+
+describe("T16 — a saved view and a deleted tag", () => {
+  it("the view keeps a marker for the tag it lost instead of adopting the next tag to get its id", async () => {
+    const tagActions = await import("@/server/tags");
+    const groupActions = await import("@/server/groups");
+    const now = Date.now();
+    const keep = ins("tags", { name: "friend", color: "#222222", created_at: now });
+    const investor = ins("tags", { name: "investor", color: "#111111", created_at: now }); // the newest: its id is the next one handed out
+    const circle = ins("groups", { name: "Circle", created_at: now });
+    const view = ins("views", {
+      name: "Investors to call",
+      filter_json: JSON.stringify({ v: 1, clauses: [{ dim: "tag", ids: [investor, keep] }, { dim: "group", ids: [circle] }, { dim: "starred", value: true }] }),
+      created_at: now,
+      updated_at: now,
+    });
+    await tagActions.deleteTagAction(investor);
+    await groupActions.deleteGroupAction(circle);
+    // The freed ids go to the next tag and group created.
+    expect(ins("tags", { name: "family", color: "#333333", created_at: now })).toBe(investor);
+    expect(ins("groups", { name: "Cousins", created_at: now })).toBe(circle);
+    const stored = JSON.parse(one<{ filter_json: string }>("SELECT filter_json FROM views WHERE id = ?", view).filter_json) as { clauses: { dim: string; ids?: number[] }[] };
+    expect(stored.clauses).toEqual([{ dim: "tag", ids: [-investor, keep] }, { dim: "group", ids: [-circle] }, { dim: "starred", value: true }]);
+  });
+});

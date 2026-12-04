@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { compileFilter } from "@/lib/filters/compile";
+import { registerSqlFunctions } from "@/lib/filters/sql-functions";
 import type { FilterClause, FilterSet } from "@/lib/filters/types";
 
 // The compiler's contract is "runs correctly against the real schema", so
@@ -31,6 +32,7 @@ function run(f: FilterSet, catalog?: Parameters<typeof compileFilter>[1]["catalo
 
 beforeAll(() => {
   db = new Database(":memory:");
+  registerSqlFunctions(db);
   const journal = JSON.parse(
     fs.readFileSync(path.join(MIGRATIONS_DIR, "meta/_journal.json"), "utf8")
   ) as { entries: { tag: string }[] };
@@ -255,5 +257,59 @@ describe("includeArchived (agent connector, SPEC §14)", () => {
     ).sql;
     expect(onlyArchived).toContain("c.archived_at IS NOT NULL");
     expect(onlyArchived).not.toContain("c.archived_at IS NULL");
+  });
+});
+
+// Pre-launch audit, T11 and T12.
+describe("a saved view stays what it says", () => {
+  it("T11: 'not spoken in 90+ days' is counted from whenever it is run, not from the day it was saved", () => {
+    const clause: FilterSet = { v: 1, clauses: [{ dim: "lastInteraction", op: "before", days: 90, includeNever: true }] };
+    const at = (now: number) =>
+      (db.prepare(compileFilter(clause, { now }).sql).all(...compileFilter(clause, { now }).params) as { id: number }[]).map((r) => r.id).sort();
+    // Today: Ada (100 days ago) and Dana (never). Carla spoke 30 days ago.
+    expect(at(NOW)).toEqual([1, 4]);
+    // The same saved view two months later: Carla is now 91 days ago, and is in it.
+    // (Stored as a date, the view kept comparing against the day it was clicked.)
+    expect(at(NOW + 61 * DAY)).toEqual([1, 3, 4]);
+    // A fixed date still means that date.
+    const fixed: FilterSet = { v: 1, clauses: [{ dim: "lastInteraction", op: "before", at: NOW - 90 * DAY }] };
+    expect(run(fixed).ids.sort()).toEqual([1]);
+  });
+
+  it("T11: 'added this year' follows the year", () => {
+    const clause: FilterSet = { v: 1, clauses: [{ dim: "createdAt", thisYear: true }] };
+    const compiled = compileFilter(clause, { now: Date.UTC(2027, 5, 1) });
+    expect(compiled.params).toContain(Date.UTC(2027, 0, 1));
+    expect(compileFilter(clause, { now: Date.UTC(2028, 0, 2) }).params).toContain(Date.UTC(2028, 0, 1));
+  });
+
+  it("T12: 'contains' ignores capitals and accents in any alphabet", () => {
+    db.prepare(
+      `INSERT INTO contacts (id, display_name, title, company, starred, created_at, updated_at)
+       VALUES (70, 'Zoë Brontë', 'Écrivaine', 'Éditions Gallimard', 0, ?, ?), (71, 'Ömer Çelik', 'ΔΙΕΥΘΥΝΤΗΣ', 'Zürich Versicherung', 0, ?, ?)`
+    ).run(NOW, NOW, NOW, NOW);
+    db.prepare(`INSERT INTO education (contact_id, school, source, created_at) VALUES (70, 'École Polytechnique', 'linkedin', ?)`).run(NOW);
+    try {
+      const ids = (clauses: FilterSet["clauses"]) => run({ v: 1, clauses }).ids;
+      // SQLite's LOWER() knows only A–Z: each of these found nobody.
+      expect(ids([{ dim: "titleContains", value: "écrivaine" }])).toEqual([70]);
+      expect(ids([{ dim: "titleContains", value: "ecrivaine" }])).toEqual([70]);
+      expect(ids([{ dim: "titleContains", value: "διευθυντης" }])).toEqual([71]);
+      expect(ids([{ dim: "company", mode: "current", value: "editions" }])).toEqual([70]);
+      expect(ids([{ dim: "company", mode: "current", value: "zurich" }])).toEqual([71]);
+      expect(ids([{ dim: "educationContains", value: "ECOLE" }])).toEqual([70]);
+      // And plain ASCII behaves as it always did.
+      expect(ids([{ dim: "titleContains", value: "FOUNDER" }])).toEqual([1]);
+    } finally {
+      db.prepare("DELETE FROM contacts WHERE id IN (70, 71)").run();
+    }
+  });
+
+  it("T16: a tag marked as deleted matches nobody and is reported, whatever is created next", () => {
+    const filter: FilterSet = { v: 1, clauses: [{ dim: "tag", ids: [-1] }, { dim: "starred", value: true }] };
+    const catalog = { tagIds: new Set([1]), groupIds: new Set([1, 2]), customFieldIds: new Set([1, 2]) };
+    const result = run(filter, catalog);
+    expect(result.warnings).toEqual(["a tag this view used was deleted"]);
+    expect(result.ids).toEqual([1]); // the rest of the view still applies
   });
 });

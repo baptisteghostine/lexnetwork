@@ -8,6 +8,7 @@ import { db } from "@/db/client";
 import { groups } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { unlinkMentionsOf } from "@/server/note-sync";
+import { retireFromViews } from "@/server/view-refs";
 
 const groupInput = z.object({
   name: z.string().trim().min(1).max(60),
@@ -115,6 +116,8 @@ export async function deleteGroupAction(groupId: number): Promise<void> {
     // Notes that #-mention the group keep its name as plain text: the id
     // is about to be free for another group.
     unlinkMentionsOf("group", groupId);
+    // Saved views that filtered by it keep a marker, not the id.
+    retireFromViews("group", groupId);
     db.delete(groups).where(eq(groups.id, groupId)).run();
   });
   revalidatePath("/groups");

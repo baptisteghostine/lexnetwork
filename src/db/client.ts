@@ -3,6 +3,8 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 
+import { registerSqlFunctions } from "../lib/filters/sql-functions";
+
 import * as schema from "./schema";
 
 // The only place better-sqlite3 is opened (see CLAUDE.md directory conventions).
@@ -28,6 +30,7 @@ function open(): Opened {
   // better-sqlite3 already defaults to 5s; set it explicitly so the value
   // is visible here rather than inherited from a library default.
   sqlite.pragma("busy_timeout = 5000");
+  registerSqlFunctions(sqlite);
   return { db: drizzle(sqlite, { schema }), raw: sqlite };
 }
 

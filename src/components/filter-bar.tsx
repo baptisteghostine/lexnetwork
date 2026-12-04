@@ -98,10 +98,12 @@ export function FilterBar({
   const removeAt = (index: number) =>
     apply(filter.clauses.filter((_, i) => i !== index));
 
+  // A tag or group that was deleted is kept in a saved view as a marker
+  // (a negative id), so the view says what it lost.
   const tagName = (id: number) =>
-    allTags.find((t) => t.id === id)?.name ?? `#${id}`;
+    allTags.find((t) => t.id === id)?.name ?? (id < 0 ? "a deleted tag" : `#${id}`);
   const groupName = (id: number) =>
-    allGroups.find((g) => g.id === id)?.name ?? `#${id}`;
+    allGroups.find((g) => g.id === id)?.name ?? (id < 0 ? "a deleted group" : `#${id}`);
 
   const chipLabel = (c: FilterClause): string => {
     switch (c.dim) {
@@ -112,7 +114,11 @@ export function FilterBar({
       case "lastInteraction":
         return c.op === "never"
           ? "Never spoken"
-          : `Last touch ${c.op} ${fmt(c.at ?? 0, { dateStyle: "medium" })}`;
+          : c.days !== undefined
+            ? c.op === "before"
+              ? `Not spoken in ${c.days}+ days`
+              : `Spoken in the last ${c.days} days`
+            : `Last touch ${c.op} ${fmt(c.at ?? 0, { dateStyle: "medium" })}`;
       case "titleContains":
         return `Title ~ “${c.value}”`;
       case "company":
@@ -124,7 +130,11 @@ export function FilterBar({
       case "hasLinkedin":
         return c.value ? "Has LinkedIn" : "No LinkedIn";
       case "createdAt":
-        return "Added recently";
+        return c.thisYear
+          ? "Added this year"
+          : c.from !== undefined
+            ? `Added since ${fmt(c.from, { dateStyle: "medium" })}`
+            : "Added recently";
       case "starred":
         return c.value ? "Starred" : "Not starred";
       case "archived":
@@ -193,7 +203,10 @@ export function FilterBar({
                       add({
                         dim: "lastInteraction",
                         op: "before",
-                        at: Date.now() - d * DAY_MS,
+                        // Counted from whenever the list is opened, so a
+                        // saved view keeps meaning "90 days ago", not
+                        // "before the day it was saved".
+                        days: d,
                         // "Not spoken in 90+ days" includes people never
                         // spoken to at all — they're the most overdue.
                         includeNever: true,
@@ -246,10 +259,7 @@ export function FilterBar({
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={() =>
-                add({
-                  dim: "createdAt",
-                  from: Date.UTC(new Date().getFullYear(), 0, 1),
-                })
+                add({ dim: "createdAt", thisYear: true })
               }
             >
               Added this year

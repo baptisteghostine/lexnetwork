@@ -238,35 +238,50 @@ export async function runMeetingPrep(now: number): Promise<MeetingPrepResult> {
   const appUrl = getSetting<string>("app_url") ?? "http://localhost:3000";
   const timezone = ownerTimezone();
 
+  // One meeting's brief failing (a mail server that refuses one message,
+  // a row that cannot be read) must not take the others with it: the
+  // failing one was first in line again on every tick, so nothing behind
+  // it was ever sent. Each is tried; the failures are reported together
+  // at the end, so the job still fails loudly and they are retried.
+  const failures: string[] = [];
   for (const c of selectEventsToPrep(candidates, now, meetingPrepLeadMs())) {
     const row = byKey.get(c.eventKey)!;
-    // A brief built on an earlier tick whose send failed is reused as-is.
-    let prep = parsePrep(row.prepJson);
-    if (!prep) {
-      prep = await buildPrep(row, c.matchedContactIds, now);
-      if (prep.contacts.length === 0) {
-        // Everyone matched has since been archived — nothing to say, and
-        // nothing to keep re-checking.
+    try {
+      // A brief built on an earlier tick whose send failed is reused as-is.
+      let prep = parsePrep(row.prepJson);
+      if (!prep) {
+        prep = await buildPrep(row, c.matchedContactIds, now);
+        if (prep.contacts.length === 0) {
+          // Everyone matched has since been archived — nothing to say, and
+          // nothing to keep re-checking.
+          db.update(calendarEvents)
+            .set({ preppedAt: now })
+            .where(eq(calendarEvents.eventKey, c.eventKey))
+            .run();
+          continue;
+        }
         db.update(calendarEvents)
-          .set({ preppedAt: now })
+          .set({ prepJson: JSON.stringify(prep) })
           .where(eq(calendarEvents.eventKey, c.eventKey))
           .run();
-        continue;
+      }
+      if (email) {
+        await sendEmail(buildMeetingPrepEmail(prep, { appUrl, timezone, now }));
+        result.emailed++;
       }
       db.update(calendarEvents)
-        .set({ prepJson: JSON.stringify(prep) })
+        .set({ preppedAt: Date.now() })
         .where(eq(calendarEvents.eventKey, c.eventKey))
         .run();
+      result.prepped++;
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err));
     }
-    if (email) {
-      await sendEmail(buildMeetingPrepEmail(prep, { appUrl, timezone, now }));
-      result.emailed++;
-    }
-    db.update(calendarEvents)
-      .set({ preppedAt: Date.now() })
-      .where(eq(calendarEvents.eventKey, c.eventKey))
-      .run();
-    result.prepped++;
+  }
+  if (failures.length > 0) {
+    throw new Error(
+      `${failures.length} meeting brief${failures.length === 1 ? "" : "s"} could not be prepared or sent (${result.prepped} went through): ${failures[0]}`
+    );
   }
   return result;
 }

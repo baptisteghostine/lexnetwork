@@ -2,6 +2,7 @@
 // Every SPEC §7 dimension compiles here; tests execute the output against
 // an in-memory database built from the real migrations.
 
+import { normalizeForSearch } from "@/lib/search/rank";
 import { DAY_MS } from "@/lib/cadence/engine";
 import type { FilterClause, FilterSet, SortSpec } from "@/lib/filters/types";
 import { DEFAULT_SORT } from "@/lib/filters/types";
@@ -23,18 +24,20 @@ export type Compiled = {
   radius: { lat: number; lng: number; km: number } | null;
 };
 
+// Text is compared folded on both sides (rolo_fold, sql-functions.ts):
+// lower-case and without accents, whatever the alphabet.
 function likeParam(value: string): string {
-  return `%${value.toLowerCase().replaceAll(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  return `%${normalizeForSearch(value).replaceAll(/[%_\\]/g, (c) => `\\${c}`)}%`;
 }
 
 const COMPANY_MATCH_CURRENT = `(
-  LOWER(COALESCE(c.company,'')) LIKE ? ESCAPE '\\'
+  rolo_fold(COALESCE(c.company,'')) LIKE ? ESCAPE '\\'
   OR EXISTS (SELECT 1 FROM work_history wh WHERE wh.contact_id = c.id
-             AND wh.is_current = 1 AND LOWER(wh.company) LIKE ? ESCAPE '\\')
+             AND wh.is_current = 1 AND rolo_fold(wh.company) LIKE ? ESCAPE '\\')
 )`;
 const COMPANY_MATCH_PAST = `EXISTS (
   SELECT 1 FROM work_history wh WHERE wh.contact_id = c.id
-  AND wh.is_current = 0 AND LOWER(wh.company) LIKE ? ESCAPE '\\'
+  AND wh.is_current = 0 AND rolo_fold(wh.company) LIKE ? ESCAPE '\\'
 )`;
 
 function compileClause(
@@ -49,7 +52,7 @@ function compileClause(
       if (catalog.groupIds) {
         const missing = ids.filter((id) => !catalog.groupIds!.has(id));
         if (missing.length) {
-          warnings.push(`group:${missing.join(",")} no longer exists`);
+          warnings.push(missing.some((id) => id < 0) ? "a group this view used was deleted" : `group:${missing.join(",")} no longer exists`);
         }
         ids = ids.filter((id) => catalog.groupIds!.has(id));
       }
@@ -73,7 +76,7 @@ function compileClause(
       if (catalog.tagIds) {
         const missing = ids.filter((id) => !catalog.tagIds!.has(id));
         if (missing.length) {
-          warnings.push(`tag:${missing.join(",")} no longer exists`);
+          warnings.push(missing.some((id) => id < 0) ? "a tag this view used was deleted" : `tag:${missing.join(",")} no longer exists`);
         }
         ids = ids.filter((id) => catalog.tagIds!.has(id));
       }
@@ -88,7 +91,7 @@ function compileClause(
       if (clause.op === "never") {
         return { cond: "c.last_interaction_at IS NULL", params: [] };
       }
-      const at = clause.at ?? now;
+      const at = clause.days !== undefined ? now - clause.days * DAY_MS : (clause.at ?? now);
       if (clause.op === "before") {
         // includeNever widens "before" to contacts with no interactions at
         // all — the SPEC §7 canonical "haven't spoken in 90 days" reading.
@@ -106,7 +109,7 @@ function compileClause(
     }
     case "titleContains":
       return {
-        cond: "LOWER(COALESCE(c.title,'')) LIKE ? ESCAPE '\\'",
+        cond: "rolo_fold(COALESCE(c.title,'')) LIKE ? ESCAPE '\\'",
         params: [likeParam(clause.value)],
       };
     case "company": {
@@ -134,9 +137,9 @@ function compileClause(
       const p = likeParam(clause.value);
       return {
         cond: `EXISTS (SELECT 1 FROM education e WHERE e.contact_id = c.id AND (
-          LOWER(e.school) LIKE ? ESCAPE '\\'
-          OR LOWER(COALESCE(e.degree,'')) LIKE ? ESCAPE '\\'
-          OR LOWER(COALESCE(e.field,'')) LIKE ? ESCAPE '\\'))`,
+          rolo_fold(e.school) LIKE ? ESCAPE '\\'
+          OR rolo_fold(COALESCE(e.degree,'')) LIKE ? ESCAPE '\\'
+          OR rolo_fold(COALESCE(e.field,'')) LIKE ? ESCAPE '\\'))`,
         params: [p, p, p],
       };
     }
@@ -170,9 +173,10 @@ function compileClause(
     case "createdAt": {
       const conds: string[] = [];
       const params: unknown[] = [];
-      if (clause.from !== undefined) {
+      const from = clause.thisYear ? Date.UTC(new Date(now).getUTCFullYear(), 0, 1) : clause.from;
+      if (from !== undefined) {
         conds.push("c.created_at >= ?");
-        params.push(clause.from);
+        params.push(from);
       }
       if (clause.to !== undefined) {
         conds.push("c.created_at <= ?");
@@ -227,7 +231,7 @@ function compileClause(
       switch (clause.op) {
         case "contains":
           return {
-            cond: `${base}LOWER(COALESCE(v.value_text,'')) LIKE ? ESCAPE '\\')`,
+            cond: `${base}rolo_fold(COALESCE(v.value_text,'')) LIKE ? ESCAPE '\\')`,
             params: [clause.fieldId, likeParam(String(clause.value))],
           };
         case "equals":
@@ -237,7 +241,7 @@ function compileClause(
                 params: [clause.fieldId, clause.value],
               }
             : {
-                cond: `${base}LOWER(COALESCE(v.value_text,'')) = LOWER(?))`,
+                cond: `${base}rolo_fold(COALESCE(v.value_text,'')) = rolo_fold(?))`,
                 params: [clause.fieldId, clause.value],
               };
         case "gt":

@@ -8,6 +8,7 @@ import { db } from "@/db/client";
 import { tags } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { TAG_COLORS, TAG_NAME_MAX } from "@/server/membership-core";
+import { retireFromViews } from "@/server/view-refs";
 
 const tagInput = z.object({
   name: z.string().trim().min(1).max(TAG_NAME_MAX),
@@ -61,8 +62,12 @@ export async function updateTagAction(
 
 export async function deleteTagAction(tagId: number): Promise<void> {
   await requireAuth();
-  // contact_tags rows cascade.
-  db.delete(tags).where(eq(tags.id, tagId)).run();
+  // contact_tags rows cascade. Saved views that filtered by this tag keep
+  // a marker for it, so the id's next owner is not adopted by them.
+  db.transaction(() => {
+    retireFromViews("tag", tagId);
+    db.delete(tags).where(eq(tags.id, tagId)).run();
+  });
   revalidatePath("/tags");
   revalidatePath("/contacts");
 }
