@@ -36,7 +36,15 @@ export type DigestInput = {
    * text, so it is escaped like everything else here and never a link.
    */
   agent?: {
+    /**
+     * The owner has scheduled runs switched on. Only then is this section
+     * a reason to send: what Claude did while nobody watched is news,
+     * what the owner asked for in a conversation is not.
+     */
+    unattended: boolean;
     runs: { when: string; counts: string; summary: string | null; stoppedEarly: boolean }[];
+    /** Runs that reported in the same stretch and are not listed (older ones). */
+    moreRuns: number;
     forOwner: { text: string; contactName: string | null }[];
     changes: { summary: string; when: string; state: "done" | "undone" | "waiting" | "rejected" }[];
     /** Changes beyond the ones listed. */
@@ -68,6 +76,16 @@ function esc(s: string): string {
     .replaceAll(">", "&gt;");
 }
 
+/**
+ * Agent-written text for the email, with web addresses taken out. In the
+ * app such text is plain and a link is only a link if the owner clicks
+ * it in context; a mail program turns any bare address into one, in a
+ * message that looks like it came from Rolo. The address is in Rolo.
+ */
+export function noLinks(text: string): string {
+  return text.replace(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/gi, "(link omitted — see Rolo)");
+}
+
 const INDIGO = "#4f46e5";
 const MUTED = "#6b7280";
 const RED = "#dc2626";
@@ -87,6 +105,7 @@ function row(left: string, right: string): string {
 export function buildDigest(input: DigestInput): DigestEmail {
   const agent = input.agent ?? null;
   const agentChanges = agent ? agent.changes.length + agent.moreChanges : 0;
+  const agentNews = agent !== null && agent.unattended;
   const counts = [
     input.dueContacts.length &&
       `${input.dueContacts.length} due`,
@@ -96,11 +115,12 @@ export function buildDigest(input: DigestInput): DigestEmail {
       `${input.changes.length} job change${input.changes.length > 1 ? "s" : ""}`,
     input.birthdays.length &&
       `${input.birthdays.length} birthday${input.birthdays.length > 1 ? "s" : ""}`,
-    agentChanges > 0 && `${agentChanges} by Claude`,
+    agentNews && agentChanges > 0 && `${agentChanges} by Claude`,
   ].filter(Boolean) as string[];
-  // What Claude left for the owner to decide is a reason to send even
-  // when it changed nothing.
-  const empty = counts.length === 0 && (agent?.forOwner.length ?? 0) === 0;
+  // What a run left for the owner to decide, or a run that gave up part
+  // way, is a reason to send even when nothing changed.
+  const empty =
+    counts.length === 0 && !(agentNews && agent !== null && (agent.forOwner.length > 0 || agent.runs.some((r) => r.stoppedEarly)));
 
   const lead = input.lead ?? null;
   const subject = lead
@@ -263,20 +283,23 @@ ${p.draft ? `<div style="margin-top:4px;padding:8px 10px;border-left:2px solid $
 
   if (agent && (agent.runs.length || agent.forOwner.length || agentChanges > 0)) {
     const stateLabel = { done: "", undone: "undone", waiting: "waiting for you", rejected: "rejected" } as const;
-    const runRows = agent.runs
-      .map((r) =>
-        row(
-          `${r.stoppedEarly ? "Run stopped early" : "Run finished"} <span style="color:${MUTED}">· ${esc(r.counts)}</span>${
-            r.summary ? `<div style="margin-top:2px;font-size:12px;color:${MUTED};white-space:pre-wrap">${esc(r.summary)}</div>` : ""
-          }`,
-          esc(r.when)
+    const earlierRuns = agent.moreRuns > 0 ? `${agent.moreRuns} earlier run${agent.moreRuns === 1 ? "" : "s"} not shown` : "";
+    const runRows =
+      (earlierRuns ? row(`<span style="color:${MUTED}">${earlierRuns}</span>`, "") : "") +
+      agent.runs
+        .map((r) =>
+          row(
+            `${r.stoppedEarly ? `<span style="color:${RED}">Run stopped early</span>` : "Run finished"} <span style="color:${MUTED}">· ${esc(r.counts)}</span>${
+              r.summary ? `<div style="margin-top:2px;font-size:12px;color:${MUTED};white-space:pre-wrap">${esc(noLinks(r.summary))}</div>` : ""
+            }`,
+            esc(r.when)
+          )
         )
-      )
-      .join("");
+        .join("");
     const ownerRows = agent.forOwner
       .map((n) =>
         row(
-          `<span style="color:${INDIGO};font-weight:600">For you</span> ${n.contactName ? `${esc(n.contactName)} — ` : ""}${esc(n.text)}`,
+          `<span style="color:${INDIGO};font-weight:600">For you</span> ${n.contactName ? `${esc(n.contactName)} — ` : ""}${esc(noLinks(n.text))}`,
           ""
         )
       )
@@ -284,14 +307,14 @@ ${p.draft ? `<div style="margin-top:4px;padding:8px 10px;border-left:2px solid $
     const changeRows = agent.changes
       .map((c) =>
         row(
-          c.state === "undone" ? `<span style="color:${MUTED};text-decoration:line-through">${esc(c.summary)}</span>` : esc(c.summary),
+          c.state === "undone" ? `<span style="color:${MUTED};text-decoration:line-through">${esc(noLinks(c.summary))}</span>` : esc(noLinks(c.summary)),
           `${stateLabel[c.state] ? `${stateLabel[c.state]} · ` : ""}${esc(c.when)}`
         )
       )
       .join("");
-    const more = agent.moreChanges > 0 ? row(`<span style="color:${MUTED}">and ${agent.moreChanges} more</span>`, "") : "";
+    const more = agent.moreChanges > 0 ? row(`<span style="color:${MUTED}">and ${agent.moreChanges} earlier change${agent.moreChanges === 1 ? "" : "s"}</span>`, "") : "";
     parts.push(
-      section("Claude's activity", runRows + ownerRows + changeRows + more) +
+      section("Claude's activity", runRows + ownerRows + more + changeRows) +
         `<p style="margin:8px 0 0;font-size:12px"><a href="${esc(input.appUrl)}/agent-activity" style="color:${INDIGO}">${
           agent.waiting > 0 ? `Review ${agent.waiting} waiting for you →` : "See and undo changes →"
         }</a></p>`
@@ -299,12 +322,13 @@ ${p.draft ? `<div style="margin-top:4px;padding:8px 10px;border-left:2px solid $
     textParts.push(
       "CLAUDE'S ACTIVITY\n" +
         [
+          ...(earlierRuns ? [`- ${earlierRuns}`] : []),
           ...agent.runs.map(
-            (r) => `- ${r.stoppedEarly ? "Run stopped early" : "Run finished"} ${r.when} — ${r.counts}${r.summary ? `\n  ${r.summary.replace(/\n/g, "\n  ")}` : ""}`
+            (r) => `- ${r.stoppedEarly ? "Run stopped early" : "Run finished"} ${r.when} — ${r.counts}${r.summary ? `\n  ${noLinks(r.summary).replace(/\n/g, "\n  ")}` : ""}`
           ),
-          ...agent.forOwner.map((n) => `- For you: ${n.contactName ? `${n.contactName} — ` : ""}${n.text}`),
-          ...agent.changes.map((c) => `- ${c.summary}${stateLabel[c.state] ? ` (${stateLabel[c.state]})` : ""} — ${c.when}`),
-          ...(agent.moreChanges > 0 ? [`- and ${agent.moreChanges} more`] : []),
+          ...agent.forOwner.map((n) => `- For you: ${n.contactName ? `${n.contactName} — ` : ""}${noLinks(n.text)}`),
+          ...(agent.moreChanges > 0 ? [`- and ${agent.moreChanges} earlier change${agent.moreChanges === 1 ? "" : "s"}`] : []),
+          ...agent.changes.map((c) => `- ${noLinks(c.summary)}${stateLabel[c.state] ? ` (${stateLabel[c.state]})` : ""} — ${c.when}`),
           `${input.appUrl}/agent-activity`,
         ].join("\n")
     );

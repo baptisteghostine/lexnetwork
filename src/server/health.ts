@@ -50,7 +50,8 @@ export function readHealthIssues(): HealthIssue[] {
       runs.overdue && runs.quietSince !== null
         ? {
             quietSince: formatInZone(ownerTimezone(), runs.quietSince, { weekday: "short", day: "numeric", month: "short" }),
-            everRan: runs.lastFinishedAt !== null,
+            everRan: runs.lastCompleteAt !== null,
+            stoppingEarly: runs.stoppingEarly,
           }
         : null,
   });

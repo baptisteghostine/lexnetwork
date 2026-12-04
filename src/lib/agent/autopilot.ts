@@ -64,7 +64,7 @@ export function mailQuery(cursor: number): string {
 
 // ---------- when a missing run is worth saying ----------
 
-/** Two working days with no finished run. */
+/** Two working days with no run that got through everything. */
 export const RUN_OVERDUE_AFTER_MS = 2 * DAY_MS;
 
 /**
@@ -91,8 +91,10 @@ export function weekdayMsBetween(tz: string, from: number, to: number): number {
 }
 
 /**
- * Has the scheduled task gone quiet? Counted from the last run that
- * finished, or from when the owner switched runs on if none has yet.
+ * Has the scheduled task gone quiet? Counted from the last run that got
+ * through everything (`lastFinishedAt` — the caller passes complete runs,
+ * not ones that stopped early), or from when the owner switched runs on
+ * if none has yet.
  */
 export function runIsOverdue(input: {
   enabled: boolean;
@@ -142,7 +144,8 @@ You have two connectors: Rolo, and Gmail on the mailbox the owner's school mail 
 
 1. Call Rolo's start_run. If it is refused, stop there: change nothing and say why. Otherwise keep its runId, and use its mailQuery.
 
-2. Search Gmail with mailQuery and go through the results oldest first. Skip, without opening, anything plainly automatic: newsletters, job alerts, application-system mail, notifications, calendar updates. Open what a person wrote or the owner sent.
+2. Search Gmail with mailQuery, fetch every page of results, and go through them oldest first. Skip, without opening, anything plainly automatic: newsletters, job alerts, application-system mail, notifications, calendar updates. Open what a person wrote or the owner sent.
+The search starts an hour before readMailFrom so that nothing is missed. Mail received before readMailFrom has already been through a run: handle it the same way (what is already recorded is recognised), but it is not news.
 The owner's school mail arrives as Outlook forwards: From the owner, To the forwarding address, with the real From, Sent, To and Subject inside the body. Read those, not the envelope.
 
 3. For each real message:
@@ -154,9 +157,9 @@ The owner's school mail arrives as Outlook forwards: From the owner, To the forw
 - A reply from an address Rolo shows as a guess: after logging it, record_email_outcome with outcome "confirmed".
 - A reply the owner has to answer, a decline, or anything you are unsure about: change nothing more and list it in forOwner.
 
-4. Follow-ups. Call get_today. For each person under awaitingReply, read get_timeline first. If followUpsAlreadySent is 0 and nothing has arrived since, read get_voice_guide (once) and save_draft with kind "nudge": a reply on the same thread, three or four lines, the same small ask, idempotencyKey "nudge:<contactId>:<campaignId>:<date of lastSentAt>". If they have already had a follow-up, write nothing and list them in forOwner.
+4. Follow-ups. Call get_today. For each person under awaitingReply, read get_timeline first. If followUpsAlreadySent is 0 and nothing has arrived since, read get_voice_guide (once) and save_draft with kind "nudge": a reply on the same thread, three or four lines, the same small ask, idempotencyKey "nudge:<contactId>:<campaignId>:<date of lastSentAt>". If they have already had a follow-up, write nothing: Rolo already shows the owner who is still waiting.
 
-5. Call finish_run with the runId; readThrough, the time the newest message you went through was received (leave it out if there was no mail); mailRead, how many messages you opened; a summary of at most ten plain lines saying who wrote, what you logged, what you drafted and what you left out and why; and forOwner, one line for each thing only the owner can decide, with the contactId when it is about one person.
+5. Call finish_run with the runId; readThrough, the time the newest message you went through was received (leave it out if there was no mail); mailRead, how many messages you opened; a summary of at most ten plain lines saying who wrote, what you logged, what you drafted and what you left out and why; and forOwner, one line for each thing only the owner can decide, with the contactId when it is about one person and about set to "gmail:<message id>" when it is about one message, so that Rolo reports it once however many runs read that message.
 
 Rules that do not bend:
 - Gmail is read-only here. Never send, reply to, forward, label, archive or delete mail. A draft goes to Rolo with save_draft and only to an address Rolo already holds.
@@ -164,4 +167,4 @@ Rules that do not bend:
 - When unsure whether something is worth recording, leave it out and say so in the summary.
 - On this run do not tag anyone, change how often to keep in touch, edit a campaign or the voice guide, propose firm tiers or undo an earlier action. Those wait for the owner.
 - If a result says a change is queued, it is waiting for the owner. Carry on.
-- If the same step fails twice, stop and call finish_run with outcome "stopped_early" and readThrough set to the last message you fully handled.`;
+- If the same step fails twice, stop and call finish_run with outcome "stopped_early", readThrough set to the last message you fully handled, and a summary that says what failed.`;

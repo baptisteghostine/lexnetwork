@@ -103,6 +103,12 @@ describe("Claude's scheduled run", () => {
     expect(issue.message).toMatch(/has not reported since Fri 4 Dec/);
   });
 
+  it("a task that reports but gives up every time is said to be stopping early, not silent", () => {
+    const [issue] = buildHealthIssues({ ...quiet, agentRunOverdue: { quietSince: "Fri 4 Dec", everRan: true, stoppingEarly: true } });
+    expect(issue.message).toMatch(/has stopped early every time since Fri 4 Dec/);
+    expect(issue.message).not.toMatch(/has not reported/);
+  });
+
   it("before the first run, says it was switched on and never heard from", () => {
     const [issue] = buildHealthIssues({ ...quiet, agentRunOverdue: { quietSince: "Tue 1 Dec", everRan: false } });
     expect(issue.message).toMatch(/switched on Tue 1 Dec and has not reported yet/);

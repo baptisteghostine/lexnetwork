@@ -3,7 +3,7 @@ import "server-only";
 import fs from "node:fs";
 import path from "node:path";
 
-import { and, eq, isNull, lt } from "drizzle-orm";
+import { and, eq, isNull, lt, ne } from "drizzle-orm";
 
 import { DATA_DIR, db } from "@/db/client";
 import {
@@ -483,6 +483,9 @@ export function reclaimStaleRuns(): void {
     .where(
       and(
         eq(syncRuns.status, "running"),
+        // An agent's run (SPEC §14, Phase 17) is not the app's process:
+        // it is closed by its own finish_run or by the next start_run.
+        ne(syncRuns.kind, "agent_run"),
         lt(syncRuns.startedAt, Date.now() - STALE_RUN_MS)
       )
     )

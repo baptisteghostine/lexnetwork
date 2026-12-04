@@ -1387,7 +1387,7 @@ const startRunTool = defineTool({
           ? { previousRunDidNotFinish: true, note: "The run before this one never reported back. Read the mail again from readMailFrom; what it already recorded will be recognised." }
           : {}),
         lastFinishedRun: run.previous
-          ? { outcome: run.previous.status === "success" ? "complete" : "stopped_early", finishedAt: iso(run.previous.finishedAt), summary: clip(run.previous.summary, 600) }
+          ? { outcome: run.previous.status === "success" ? "complete" : "stopped_early", finishedAt: iso(run.previous.finishedAt) }
           : null,
       },
     };
@@ -1398,13 +1398,18 @@ const finishRunTool = defineTool({
   name: "finish_run",
   title: "Report an unattended run",
   description:
-    "Call this last on a scheduled run, with the `runId` from start_run. `readThrough` is the time the newest message you went through was received — the next run starts there, so never give a time beyond what you actually read; leave it out if there was no mail. `outcome` is `complete`, or `stopped_early` if you could not get through everything (then `readThrough` is the last message you fully handled). `summary` is for the owner, in plain words: who wrote, what you recorded, what you left out and why. `forOwner` lists what only they can decide — a reply to answer, a second follow-up, a decline — one line each, with the contactId when it is about one person. Rolo counts what the run changed itself.",
+    "Call this last on a scheduled run, with the `runId` from start_run. `readThrough` is the time the newest message you went through was received — the next run starts there, so never give a time beyond what you actually read; leave it out if there was no mail. `outcome` is `complete`, or `stopped_early` if you could not get through everything (then `readThrough` is the last message you fully handled). `summary` is for the owner, in plain words: who wrote, what you recorded, what you left out and why. `forOwner` lists what only they can decide — a reply to answer, a decline — one line each, with the `contactId` when it is about one person and `about` (`gmail:<message id>`) when it is about one message: a message an earlier run already reported is then not reported again. Rolo counts what the run changed itself.",
   scope: "write",
   mutates: true,
   input: z.strictObject({
     runId: z.number().int().positive(),
     outcome: z.enum(["complete", "stopped_early"]),
-    readThrough: dateArg.optional().describe("ISO-8601 received time of the newest message read, with timezone offset."),
+    // A time with no offset would be read in the server's zone, not the
+    // owner's, and the next run would start an hour or more off.
+    readThrough: dateArg
+      .refine((v) => /(Z|[+-]\d{2}:\d{2})$/.test(v), "Give the full time with its offset, e.g. 2026-12-03T17:05:00Z.")
+      .optional()
+      .describe("ISO-8601 received time of the newest message read, with timezone offset (Z or ±hh:mm)."),
     mailRead: z.number().int().min(0).max(5000).optional().describe("How many messages you opened."),
     summary: z.string().trim().min(1).max(RUN_SUMMARY_MAX),
     forOwner: z
@@ -1412,6 +1417,7 @@ const finishRunTool = defineTool({
         z.strictObject({
           text: z.string().trim().min(1).max(RUN_NOTE_MAX),
           contactId: z.number().int().positive().optional(),
+          about: idempotencyKeyArg.optional().describe("The message this line is about: gmail:<message id>."),
         })
       )
       .max(RUN_NOTES_MAX)
@@ -1427,7 +1433,7 @@ const finishRunTool = defineTool({
         readThrough,
         mailRead: args.mailRead ?? null,
         summary: sanitizeAgentMarkdown(args.summary),
-        forOwner: (args.forOwner ?? []).map((n) => ({ text: cleanLine(n.text, RUN_NOTE_MAX), contactId: n.contactId ?? null })),
+        forOwner: (args.forOwner ?? []).map((n) => ({ text: cleanLine(n.text, RUN_NOTE_MAX), contactId: n.contactId ?? null, about: n.about ?? null })),
       },
       ctx.now
     );
@@ -1443,6 +1449,7 @@ const finishRunTool = defineTool({
         runId: run.runId,
         outcome: run.status === "success" ? "complete" : "stopped_early",
         nextRunReadsFrom: iso(run.cursor),
+        ...(run.alreadyReported > 0 ? { forOwnerAlreadyReported: run.alreadyReported } : {}),
         counted: { changes: run.stats.changes, waitingForOwner: run.stats.queued, refusedOrFailed: run.stats.problems, byTool: run.stats.byTool },
       },
     };

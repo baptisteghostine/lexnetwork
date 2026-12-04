@@ -76,7 +76,7 @@ type RunStats = {
   byTool: Record<string, number>;
 };
 
-type StoredNote = { text: string; contactId: number | null; contactCreatedAt: number | null };
+type StoredNote = { text: string; contactId: number | null; contactCreatedAt: number | null; about?: string | null };
 type RunReport = { summary: string; forOwner: StoredNote[] };
 
 function parseJson<T>(text: string | null): T | null {
@@ -104,6 +104,18 @@ function lastFinishedRun(): { id: number; cursorAfter: number | null; startedAt:
   return { id: row.id, cursorAfter: toMs(row.cursorAfter), startedAt: row.startedAt, finishedAt: row.finishedAt };
 }
 
+/** When a run last got through everything — a run that stopped early has reported, but not that. */
+function lastCompleteRunAt(): number | null {
+  return (
+    db
+      .select({ finishedAt: syncRuns.finishedAt })
+      .from(syncRuns)
+      .where(and(eq(syncRuns.kind, RUN_KIND), eq(syncRuns.status, "success")))
+      .orderBy(desc(syncRuns.finishedAt), desc(syncRuns.id))
+      .get()?.finishedAt ?? null
+  );
+}
+
 /** Where the next run starts reading, and why. */
 export function currentCursor(now: number): { cursor: number; from: "owner" | "run" | "default" } {
   const setting = readAutopilot();
@@ -119,7 +131,7 @@ export type StartedRun = {
   mailQuery: string;
   /** A run that was opened and never closed — it was closed as failed just now. */
   interruptedRunId: number | null;
-  previous: { status: RunStatus; finishedAt: number | null; summary: string | null } | null;
+  previous: { status: RunStatus; finishedAt: number | null } | null;
 };
 
 /**
@@ -138,7 +150,7 @@ export function startRun(now: number, grantId: number | null): { ok: true; run: 
     };
   }
   const previousRow = db
-    .select({ status: syncRuns.status, finishedAt: syncRuns.finishedAt, reportJson: syncRuns.reportJson })
+    .select({ status: syncRuns.status, finishedAt: syncRuns.finishedAt })
     .from(syncRuns)
     .where(and(eq(syncRuns.kind, RUN_KIND), inArray(syncRuns.status, ["success", "partial"])))
     .orderBy(desc(syncRuns.finishedAt), desc(syncRuns.id))
@@ -177,13 +189,10 @@ export function startRun(now: number, grantId: number | null): { ok: true; run: 
       cursorFrom: from,
       mailQuery: mailQuery(cursor),
       interruptedRunId: open[0]?.id ?? null,
-      previous: previousRow
-        ? {
-            status: previousRow.status as RunStatus,
-            finishedAt: previousRow.finishedAt,
-            summary: parseJson<RunReport>(previousRow.reportJson)?.summary ?? null,
-          }
-        : null,
+      // How it ended and when — not what it said. A run's summary is
+      // agent text, possibly steered by a message it read; handing it to
+      // the next run would give that text a way to carry itself forward.
+      previous: previousRow ? { status: previousRow.status as RunStatus, finishedAt: previousRow.finishedAt } : null,
     },
   };
 }
@@ -228,7 +237,8 @@ export type FinishInput = {
   mailRead: number | null;
   /** Already cleaned by the caller. */
   summary: string;
-  forOwner: { text: string; contactId: number | null }[];
+  /** `about` names the message a line is about; such a line is reported once across runs. */
+  forOwner: { text: string; contactId: number | null; about: string | null }[];
 };
 
 export type FinishedRun = {
@@ -236,6 +246,8 @@ export type FinishedRun = {
   status: RunStatus;
   cursor: number;
   alreadyFinished: boolean;
+  /** `forOwner` lines left out because an earlier run already reported that message. */
+  alreadyReported: number;
   stats: Omit<RunStats, "grantId" | "afterCallId">;
 };
 
@@ -256,6 +268,7 @@ export function finishRun(input: FinishInput, now: number): { ok: true; run: Fin
         status: row.status,
         cursor: toMs(row.cursorAfter) ?? before,
         alreadyFinished: true,
+        alreadyReported: 0,
         stats: {
           mailRead: startedStats?.mailRead ?? null,
           changes: startedStats?.changes ?? 0,
@@ -270,7 +283,7 @@ export function finishRun(input: FinishInput, now: number): { ok: true; run: Fin
     return {
       ok: false,
       error:
-        "That run was closed because a newer one started. Nothing it wrote is lost, and the newer run reads the same mail again; there is nothing to report for this one.",
+        "That run is already closed: a newer one started before it reported. Nothing it wrote is lost, and the next run reads the same mail again; there is nothing to report for this one.",
     };
   }
   if (input.readThrough !== null && input.readThrough > now + 10 * 60 * 1000) {
@@ -279,10 +292,19 @@ export function finishRun(input: FinishInput, now: number): { ok: true; run: Fin
   // Never backwards: a message from inside the overlap is older than the
   // cursor, and reading it again is not a reason to re-read a week.
   const cursor = Math.max(before, input.readThrough ?? before);
+  // Every run re-reads the last hour of the one before, and writes are
+  // recognised by their key. A line for the owner has no such guard
+  // unless it names its message — then it is said once, not every run.
+  const reported = reportedAbout(row.id);
   const forOwner: StoredNote[] = [];
+  let alreadyReported = 0;
   for (const note of input.forOwner) {
+    if (note.about !== null && (reported.has(note.about) || forOwner.some((n) => n.about === note.about && n.contactId === note.contactId))) {
+      alreadyReported += 1;
+      continue;
+    }
     if (note.contactId === null) {
-      forOwner.push({ text: note.text, contactId: null, contactCreatedAt: null });
+      forOwner.push({ text: note.text, contactId: null, contactCreatedAt: null, about: note.about });
       continue;
     }
     const who = db
@@ -293,7 +315,7 @@ export function finishRun(input: FinishInput, now: number): { ok: true; run: Fin
     if (!who) return { ok: false, error: `forOwner names contact ${note.contactId}, which does not exist. Use an id from Rolo, or leave contactId out.` };
     // The id with the day the contact was created: ids are reused, and a
     // note about someone must not later point at a stranger.
-    forOwner.push({ text: note.text, contactId: note.contactId, contactCreatedAt: who.createdAt });
+    forOwner.push({ text: note.text, contactId: note.contactId, contactCreatedAt: who.createdAt, about: note.about });
   }
   const grantId = startedStats?.grantId ?? null;
   // What the run did is every ledger row after its own start_run row.
@@ -327,9 +349,29 @@ export function finishRun(input: FinishInput, now: number): { ok: true; run: Fin
       status,
       cursor,
       alreadyFinished: false,
+      alreadyReported,
       stats: { mailRead: stats.mailRead, changes: stats.changes, queued: stats.queued, problems: stats.problems, byTool: stats.byTool },
     },
   };
+}
+
+/** The messages earlier runs already left a line about (the last sixty that reported). */
+function reportedAbout(exceptRunId: number): Set<string> {
+  const seen = new Set<string>();
+  const earlier = db
+    .select({ id: syncRuns.id, reportJson: syncRuns.reportJson })
+    .from(syncRuns)
+    .where(and(eq(syncRuns.kind, RUN_KIND), inArray(syncRuns.status, ["success", "partial"])))
+    .orderBy(desc(syncRuns.id))
+    .limit(60)
+    .all();
+  for (const run of earlier) {
+    if (run.id === exceptRunId) continue;
+    for (const note of parseJson<RunReport>(run.reportJson)?.forOwner ?? []) {
+      if (typeof note.about === "string" && note.about) seen.add(note.about);
+    }
+  }
+  return seen;
 }
 
 // ---------- reading runs back ----------
@@ -400,16 +442,24 @@ export function listRuns(limit: number, now: number): RunView[] {
     .map((r) => toView(r, now));
 }
 
-/** Runs that reported back after `since`, oldest first — for the digest. */
-export function runsFinishedSince(since: number, now: number): RunView[] {
-  return db
+/**
+ * Runs that reported back after `since` — the newest `limit` of them,
+ * oldest first, with the true total. For the digest: when there are too
+ * many, it is the old ones that go.
+ */
+export function runsFinishedSince(since: number, now: number, limit = 10): { runs: RunView[]; total: number } {
+  const where = and(eq(syncRuns.kind, RUN_KIND), inArray(syncRuns.status, ["success", "partial"]), gt(syncRuns.finishedAt, since));
+  const total = db.select({ n: sql<number>`count(*)` }).from(syncRuns).where(where).get()?.n ?? 0;
+  const runs = db
     .select()
     .from(syncRuns)
-    .where(and(eq(syncRuns.kind, RUN_KIND), inArray(syncRuns.status, ["success", "partial"]), gt(syncRuns.finishedAt, since)))
-    .orderBy(syncRuns.finishedAt, syncRuns.id)
-    .limit(20)
+    .where(where)
+    .orderBy(desc(syncRuns.finishedAt), desc(syncRuns.id))
+    .limit(Math.min(Math.max(limit, 1), 50))
     .all()
+    .reverse()
     .map((r) => toView(r, now));
+  return { runs, total };
 }
 
 export type AutopilotStatus = {
@@ -418,10 +468,14 @@ export type AutopilotStatus = {
   cursor: number;
   cursorFrom: "owner" | "run" | "default";
   lastFinishedAt: number | null;
-  /** Switched on, and no run has reported back for two working days. */
+  /** When a run last got through everything. */
+  lastCompleteAt: number | null;
+  /** Switched on, and no run has got through everything for two working days. */
   overdue: boolean;
-  /** When it last reported, or when it was switched on if it never has. */
+  /** When one last did, or when runs were switched on if none has. */
   quietSince: number | null;
+  /** Runs have reported since then, but each stopped early. */
+  stoppingEarly: boolean;
 };
 
 /** Read on every page for the banner: one settings row, and one indexed read only while runs are on. */
@@ -429,19 +483,25 @@ export function autopilotStatus(now: number): AutopilotStatus {
   const setting = readAutopilot();
   if (!setting.enabled) {
     const { cursor, from } = resolveCursor({ ownerReadFrom: setting.readFrom, lastFinished: null, enabledAt: setting.enabledAt, now });
-    return { enabled: false, cursor, cursorFrom: from, lastFinishedAt: null, overdue: false, quietSince: null };
+    return { enabled: false, cursor, cursorFrom: from, lastFinishedAt: null, lastCompleteAt: null, overdue: false, quietSince: null, stoppingEarly: false };
   }
   const last = lastFinishedRun();
   const { cursor, from } = resolveCursor({ ownerReadFrom: setting.readFrom, lastFinished: last, enabledAt: setting.enabledAt, now });
   const lastFinishedAt = last?.finishedAt ?? null;
-  const quietSince = Math.max(lastFinishedAt ?? 0, setting.enabledAt ?? 0) || null;
+  // Counted from the last run that got through everything. A task whose
+  // mail connector has stopped working reports "stopped early" twice a
+  // day for ever; that is not the task being healthy.
+  const lastCompleteAt = lastCompleteRunAt();
+  const quietSince = Math.max(lastCompleteAt ?? 0, setting.enabledAt ?? 0) || null;
   return {
     enabled: true,
     cursor,
     cursorFrom: from,
     lastFinishedAt,
-    overdue: runIsOverdue({ enabled: true, enabledAt: setting.enabledAt, lastFinishedAt, now, timezone: ownerTimezone() }),
+    lastCompleteAt,
+    overdue: runIsOverdue({ enabled: true, enabledAt: setting.enabledAt, lastFinishedAt: lastCompleteAt, now, timezone: ownerTimezone() }),
     quietSince,
+    stoppingEarly: lastFinishedAt !== null && quietSince !== null && lastFinishedAt > quietSince,
   };
 }
 
@@ -459,9 +519,9 @@ export type AgentChange = {
 
 /**
  * Every ledger row since `since` that changed something or is waiting to:
- * the same rows the activity page lists (`listAgentActivity`), oldest
- * first, with the true total. The digest's "what Claude did" is exactly
- * this.
+ * the same rows the activity page lists (`listAgentActivity`) — the
+ * newest `limit` of them, oldest first, with the true total. The
+ * digest's "what Claude did" is exactly this.
  */
 export function agentChangesSince(since: number, limit = 200): { rows: AgentChange[]; total: number } {
   const where = and(
@@ -486,9 +546,10 @@ export function agentChangesSince(since: number, limit = 200): { rows: AgentChan
     .from(agentCalls)
     .leftJoin(contacts, eq(contacts.id, agentCalls.contactId))
     .where(where)
-    .orderBy(agentCalls.createdAt, agentCalls.id)
+    .orderBy(desc(agentCalls.createdAt), desc(agentCalls.id))
     .limit(Math.min(Math.max(limit, 1), 500))
     .all()
+    .reverse()
     .map(({ undoneAt, ...r }) => ({ ...r, undone: undoneAt !== null }));
   return { rows, total };
 }

@@ -20,7 +20,7 @@ import { getTodayData, ownerTimezone, type TodayData } from "@/server/today-data
 import { runCountsLine } from "@/lib/agent/autopilot";
 import { formatInZone } from "@/lib/time";
 import { countQueuedAgentCalls } from "@/server/agent/ledger";
-import { agentChangesSince, runsFinishedSince } from "@/server/agent/runs";
+import { agentChangesSince, readAutopilot, runsFinishedSince } from "@/server/agent/runs";
 import { AGENT_TOOLS } from "@/server/agent/tools";
 import { DAY_MS } from "@/lib/cadence/engine";
 
@@ -125,8 +125,9 @@ function briefInput(now: number, data: TodayData, dateLabel: string): DigestBrie
   };
 }
 
-/** How many of Claude's changes the email lists before "and N more". */
+/** How many of Claude's changes and runs the email lists — the newest; the rest are counted. */
 const AGENT_CHANGES_SHOWN = 40;
+const AGENT_RUNS_SHOWN = 10;
 
 /**
  * What Claude did since the last digest (SPEC §14, Phase 17): exactly the
@@ -138,11 +139,13 @@ const AGENT_CHANGES_SHOWN = 40;
 export function agentDigestSection(now: number, timezone: string): NonNullable<DigestInput["agent"]> | null {
   const since = getSetting<number>("digest.last_sent_at") ?? now - 24 * HOUR_MS;
   const { rows: changes, total } = agentChangesSince(since, AGENT_CHANGES_SHOWN);
-  const runs = runsFinishedSince(since, now);
+  const { runs, total: runTotal } = runsFinishedSince(since, now, AGENT_RUNS_SHOWN);
   if (total === 0 && runs.length === 0) return null;
   const when = (ms: number) => formatInZone(timezone, ms, { weekday: "short", hour: "2-digit", minute: "2-digit" });
   const titles = new Map(AGENT_TOOLS.map((t) => [t.name, t.title]));
   return {
+    unattended: readAutopilot().enabled,
+    moreRuns: Math.max(0, runTotal - runs.length),
     runs: runs.map((r) => ({
       when: when(r.finishedAt ?? r.startedAt),
       counts: runCountsLine(r),
@@ -223,7 +226,9 @@ export async function buildTodayDigest(
   // What Claude changed or left to decide since the last digest is news,
   // like a fresh job change: the model cannot call that morning quiet. A
   // run that found nothing is not.
-  const agentNews = agent !== null && (agent.changes.length > 0 || agent.forOwner.length > 0);
+  // …and neither is what Claude did in a conversation the owner was in.
+  const agentNews =
+    agent !== null && agent.unattended && (agent.changes.length > 0 || agent.forOwner.length > 0 || agent.runs.some((r) => r.stoppedEarly));
   const timeBound = hasTimeBoundItems(input) || agentNews;
   const appUrl = getSetting<string>("app_url") ?? "http://localhost:3000";
   const lists = {

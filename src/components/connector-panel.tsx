@@ -108,7 +108,7 @@ function AutopilotCard({ autopilot }: { autopilot: ConnectorAutopilot }) {
           <span className="text-muted-foreground">
             {" "}
             — while this is off Rolo refuses to start one, whatever is scheduled in Claude. While
-            it is on, Rolo tells you if no run has reported for two working days.
+            it is on, Rolo tells you if no run has got through the mail for two working days.
           </span>
         </span>
       </label>

@@ -83,10 +83,12 @@ export function buildHealthIssues(input: {
   jobs: TerminalJobRow[];
   /**
    * Claude's scheduled run (SPEC §14, Phase 17): switched on by the owner
-   * and silent for two working days. `quietSince` is already worded — the
-   * day it last reported, or the day it was switched on.
+   * and two working days without a run that got through everything.
+   * `quietSince` is already worded — the day one last did, or the day
+   * runs were switched on. `stoppingEarly`: runs have reported since, but
+   * each gave up part way — the task is alive and not working.
    */
-  agentRunOverdue?: { quietSince: string; everRan: boolean } | null;
+  agentRunOverdue?: { quietSince: string; everRan: boolean; stoppingEarly?: boolean } | null;
 }): HealthIssue[] {
   const issues: HealthIssue[] = [];
   if (input.backupFailing) {
@@ -115,12 +117,15 @@ export function buildHealthIssues(input: {
     });
   }
   if (input.agentRunOverdue) {
-    const { quietSince, everRan } = input.agentRunOverdue;
+    const { quietSince, everRan, stoppingEarly } = input.agentRunOverdue;
+    const fix = "Check the scheduled task in Claude, or switch scheduled runs off in Settings → Claude connector.";
     issues.push({
       id: "agent-run",
-      message: everRan
-        ? `Claude's scheduled run has not reported since ${quietSince}. Check the scheduled task in Claude, or switch scheduled runs off in Settings → Claude connector.`
-        : `Claude's scheduled run was switched on ${quietSince} and has not reported yet. Check the scheduled task in Claude, or switch scheduled runs off in Settings → Claude connector.`,
+      message: stoppingEarly
+        ? `Claude's scheduled run has stopped early every time since ${quietSince} — its reports on the activity page say why (often the mail connector needs signing in again). ${fix}`
+        : everRan
+          ? `Claude's scheduled run has not reported since ${quietSince}. ${fix}`
+          : `Claude's scheduled run was switched on ${quietSince} and has not reported yet. ${fix}`,
       href: "/settings?tab=connector",
     });
   }
