@@ -969,12 +969,13 @@ describe("the protocol, through the gate", () => {
 
     const list = await mcp(tokens.access_token, { jsonrpc: "2.0", id: 3, method: "tools/list" }, LEGACY);
     const tools = (list.message!.result as { tools: { name: string; annotations: Record<string, unknown>; inputSchema: Record<string, unknown> }[] }).tools;
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(33);
     const writers = tools.filter((t) => t.annotations.readOnlyHint === false);
     expect(writers.map((t) => t.name)).toEqual([
       "log_interaction", "add_note", "create_reminder", "complete_reminder", "upsert_contact",
       "tag_contacts", "set_cadence", "save_whatsapp_summary", "save_campaign", "save_draft",
-      "update_voice_guide", "record_email_format", "record_email_outcome", "propose_firm_tiers", "suggest_tags", "undo_agent_action",
+      "update_voice_guide", "record_email_format", "record_email_outcome", "propose_firm_tiers", "suggest_tags",
+      "start_run", "finish_run", "undo_agent_action",
     ]);
     expect(writers.filter((t) => t.annotations.destructiveHint).map((t) => t.name)).toEqual(["undo_agent_action"]);
     for (const tool of tools) {

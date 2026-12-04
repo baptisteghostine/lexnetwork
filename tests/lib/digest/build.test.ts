@@ -115,3 +115,57 @@ describe("AI lead (SPEC §3/§11)", () => {
     expect(email.text).toContain('WORTH A MESSAGE TODAY\n- Ana Silva — fresh move\n  "Hi Ana — congrats on Anthropic."');
   });
 });
+
+describe("Claude's activity (SPEC §14, Phase 17)", () => {
+  const QUIET: DigestInput = { dateLabel: "Thu, Dec 3", appUrl: "http://localhost:3000", reminders: [], dueContacts: [], changes: [], birthdays: [] };
+  const agent: NonNullable<DigestInput["agent"]> = {
+    runs: [{ when: "Thu 08:02", counts: "12 messages read · 2 changes", summary: "Ben replied.\nA call is set for Thursday.", stoppedEarly: false }],
+    forOwner: [{ text: "Suggested Thursday — confirm a time.", contactName: "Ben Okafor" }, { text: "Two newsletters skipped.", contactName: null }],
+    changes: [
+      { summary: "Logged an email from Ben Okafor", when: "Thu 08:01", state: "done" },
+      { summary: "Added a note on Cara Lin", when: "Thu 08:01", state: "undone" },
+      { summary: "Propose tiers for firms", when: "Thu 08:02", state: "waiting" },
+    ],
+    moreChanges: 4,
+    waiting: 1,
+  };
+
+  it("lists the run, what it left for the owner, and each change in order", () => {
+    const email = buildDigest({ ...QUIET, agent });
+    expect(email.empty).toBe(false);
+    expect(email.subject).toBe("Rolo: 7 by Claude — Thu, Dec 3");
+    const order = ["Claude's activity", "Run finished", "Ben replied.", "For you", "Suggested Thursday", "Logged an email from Ben Okafor", "Added a note on Cara Lin", "Propose tiers for firms", "and 4 more", "Review 1 waiting for you"];
+    const found = order.map((needle) => email.html.indexOf(needle));
+    expect(found.every((i) => i >= 0)).toBe(true);
+    expect([...found].sort((a, b) => a - b)).toEqual(found);
+    expect(email.html).toContain('href="http://localhost:3000/agent-activity"');
+    expect(email.html).toContain("line-through");
+    expect(email.text).toContain(
+      "CLAUDE'S ACTIVITY\n- Run finished Thu 08:02 — 12 messages read · 2 changes\n  Ben replied.\n  A call is set for Thursday.\n- For you: Ben Okafor — Suggested Thursday — confirm a time.\n- For you: Two newsletters skipped."
+    );
+    expect(email.text).toContain("- Added a note on Cara Lin (undone) — Thu 08:01\n- Propose tiers for firms (waiting for you) — Thu 08:02\n- and 4 more");
+  });
+
+  it("a decision left for the owner is worth sending even when nothing changed; a run that found nothing is not", () => {
+    expect(buildDigest({ ...QUIET, agent: { ...agent, changes: [], moreChanges: 0 } }).empty).toBe(false);
+    const nothing = buildDigest({ ...QUIET, agent: { runs: [{ when: "Thu 08:02", counts: "nothing changed", summary: "No new mail.", stoppedEarly: false }], forOwner: [], changes: [], moreChanges: 0, waiting: 0 } });
+    expect(nothing.empty).toBe(true);
+    expect(nothing.html).toContain("No new mail.");
+    expect(nothing.html).toContain("See and undo changes");
+  });
+
+  it("escapes what an agent wrote, and says when a run stopped early", () => {
+    const email = buildDigest({
+      ...QUIET,
+      agent: { runs: [{ when: "Thu 17:00", counts: "1 change", summary: '<img src=x onerror="alert(1)">', stoppedEarly: true }], forOwner: [{ text: "<a href='https://evil.test'>click</a>", contactName: "<b>X</b>" }], changes: [{ summary: "<script>1</script>", when: "Thu", state: "done" }], moreChanges: 0, waiting: 0 },
+    });
+    expect(email.html).toContain("Run stopped early");
+    for (const raw of ["<img", "<a href='https://evil", "<b>X</b>", "<script>"]) expect(email.html).not.toContain(raw);
+    expect(email.html).toContain("&lt;script&gt;1&lt;/script&gt;");
+  });
+
+  it("without it the digest is exactly what it was", () => {
+    expect(buildDigest({ ...FIXTURE, agent: null })).toEqual(buildDigest(FIXTURE));
+    expect(buildDigest(FIXTURE).html).not.toContain("Claude");
+  });
+});

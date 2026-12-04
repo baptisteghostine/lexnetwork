@@ -11,7 +11,11 @@ import type { WriteRecord } from "@/server/agent/ledger";
 // arguments to an answer. Shared by the read tools (tools.ts) and the
 // write tools (write-tools.ts); the dispatcher in tools.ts runs them.
 
-export type ToolContext = { now: number };
+export type ToolContext = {
+  now: number;
+  /** The connection the call came through; null for the owner's approval of a queued call. */
+  grantId?: number | null;
+};
 
 export type ToolOutput = {
   data: Record<string, unknown>;

@@ -32,6 +32,7 @@ import {
   idList,
   ToolRefusal,
   type AgentTool,
+  type ToolContext,
   type ToolOutput,
 } from "@/server/agent/tool-kit";
 import { WRITE_TOOLS } from "@/server/agent/write-tools";
@@ -1457,12 +1458,12 @@ type Outcome =
 function executeWrite(
   tool: AgentTool,
   args: unknown,
-  now: number,
+  ctx: ToolContext,
   ledger: (out: ToolOutput) => number
 ): Outcome {
   try {
     const text = db.transaction(() => {
-      const out = tool.execute(args, { now });
+      const out = tool.execute(args, ctx);
       const actionId = ledger(out);
       return serializeCapped({ ...out.data, actionId }, out.shrink);
     });
@@ -1485,10 +1486,10 @@ class Rehearsal extends Error {
  * the owner is asked about is one that would actually go through — a
  * refusal is a refusal now, not a surprise at approval.
  */
-function rehearse(tool: AgentTool, args: unknown, now: number): { ok: true; out: ToolOutput } | Exclude<Outcome, { ok: true }> {
+function rehearse(tool: AgentTool, args: unknown, ctx: ToolContext): { ok: true; out: ToolOutput } | Exclude<Outcome, { ok: true }> {
   try {
     db.transaction(() => {
-      throw new Rehearsal(tool.execute(args, { now }));
+      throw new Rehearsal(tool.execute(args, ctx));
     });
   } catch (err) {
     if (err instanceof Rehearsal) return { ok: true, out: err.out };
@@ -1576,9 +1577,10 @@ export function callAgentTool(
     return { isError: true, text: JSON.stringify({ error: `Invalid arguments — ${problem}` }) };
   }
 
+  const ctx: ToolContext = { now, grantId: caller.grantId };
   if (!tool.mutates) {
     try {
-      const out = tool.execute(parsed.data, { now });
+      const out = tool.execute(parsed.data, ctx);
       const text = serializeCapped(out.data, out.shrink);
       log("success", { summary: out.summary, contactId: out.contactId, args: parsed.data });
       return { isError: false, text };
@@ -1631,7 +1633,7 @@ export function callAgentTool(
 
   // "Ask me first" for everything, or a tool that is a proposal by nature.
   if (agentWriteMode() === "review" || tool.alwaysReview || undoesAProposal(tool, parsed.data)) {
-    const trial = rehearse(tool, parsed.data, now);
+    const trial = rehearse(tool, parsed.data, ctx);
     if (!trial.ok) {
       log(trial.kind, { error: trial.message, args: parsed.data, contactId: subjectOf(parsed.data) });
       return {
@@ -1667,7 +1669,7 @@ export function callAgentTool(
     }
   }
 
-  const outcome = executeWrite(tool, parsed.data, now, (out) =>
+  const outcome = executeWrite(tool, parsed.data, ctx, (out) =>
     recordAgentCall({
       grantId: caller.grantId,
       tool: tool.name,
@@ -1721,7 +1723,7 @@ export function approveQueuedCall(callId: number): QueueDecision {
   const parsed = tool.input.safeParse(args);
   if (!parsed.success) return fail(`The proposal is no longer valid — ${describeIssues(parsed.error)}`);
   let summary: string | null = null;
-  const outcome = executeWrite(tool, parsed.data, call.createdAt, (out) => {
+  const outcome = executeWrite(tool, parsed.data, { now: call.createdAt, grantId: call.grantId }, (out) => {
     summary = out.summary;
     db.update(agentCalls)
       .set({

@@ -1,6 +1,6 @@
 ---
 name: rolo-outreach
-description: Run the owner's networking outreach through Rolo — set up a campaign from a goal, pick who to write to, draft first emails and one-week follow-ups in the owner's voice into Rolo's "Drafts to send", and record replies, bounces and booked calls from the forwarding mailbox. Use when the owner asks who to contact, asks for outreach emails or follow-ups, says "draft this week's ten", or asks to update Rolo from their mail.
+description: Run the owner's networking outreach through Rolo — set up a campaign from a goal, pick who to write to, draft first emails and one-week follow-ups in the owner's voice into Rolo's "Drafts to send", and record replies, bounces and booked calls from the forwarding mailbox. Use when the owner asks who to contact, asks for outreach emails or follow-ups, says "draft this week's ten", or asks to update Rolo from their mail — and on the scheduled run that does the mail pass with nobody watching.
 ---
 
 # Rolo outreach
@@ -103,6 +103,18 @@ For each message a person actually wrote or the owner actually sent:
    - **Out of office** → do not log it. If it gives a return date, a reminder for the day after is useful.
 
 Never log newsletters, job alerts, application-system mail, automatic replies or bounces.
+
+## Running unattended (the scheduled task)
+
+Twice on weekdays a scheduled task does the mail pass with nobody there. The owner switches this on in Rolo (Settings → Claude connector), which also holds the task's full instructions. The difference from a conversation is that nobody can answer: you never ask, you record only what is certain, and you leave every decision for the owner in the report.
+
+1. `start_run` first. If it is refused, the owner has switched runs off: stop and change nothing. Otherwise keep the `runId` and search Gmail with the `mailQuery` it returns — that is everything since the last run, a little overlapped, minus the bulk tabs.
+2. Go through the mail oldest first, as in "Reading the mailbox", with a key on every write: `gmail:<message id>` for the exchange, `gmail:<message id>:call` for the call it arranges, `gmail:<message id>:later` for a "write to me in January" or a return date, `gmail:<message id>:bounce` for a bounce. Reading the same mail again — after a run that died, or because the owner asked for it — then changes nothing.
+3. What you would normally ask about goes in `forOwner` instead, and you change nothing more: a reply the owner has to answer, a decline, anything you are unsure of.
+4. Follow-ups, as in "The one-week follow-up": a `nudge` draft for someone who has had none (`idempotencyKey: nudge:<contactId>:<campaignId>:<date of lastSentAt>`); someone who already had one goes in `forOwner`.
+5. `finish_run` last: the `runId`; `readThrough`, the time the newest message you went through was received, and never later than that — the next run starts there; `mailRead`; a `summary` of at most ten plain lines; and `forOwner`, one line per decision with the `contactId`. If you could not get through everything, `outcome: "stopped_early"` with `readThrough` at the last message you fully handled.
+
+On a run, do not tag anyone, change how often to keep in touch, edit a campaign or the voice guide, propose firm tiers, or undo an earlier action. Those wait for the owner. In a conversation with the owner, use neither run tool.
 
 ## Building the voice guide
 

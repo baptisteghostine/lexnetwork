@@ -16,6 +16,7 @@ import {
   reminders,
   tags,
 } from "@/db/schema";
+import { RUN_NOTE_MAX, RUN_NOTES_MAX, RUN_SUMMARY_MAX } from "@/lib/agent/autopilot";
 import { clip, iso, parseDate } from "@/lib/agent/shape";
 import {
   AUTOMATIC_CATEGORIES,
@@ -44,6 +45,7 @@ import {
   ToolRefusal,
   type AgentTool,
 } from "@/server/agent/tool-kit";
+import { finishRun, startRun, startSummary } from "@/server/agent/runs";
 import { undoAgentCall } from "@/server/agent/undo";
 import { CADENCE_DAYS_MAX, CADENCE_DAYS_MIN, setCadence } from "@/server/cadence-core";
 import { applyImportRow, matchContact } from "@/server/import-engine";
@@ -1352,6 +1354,101 @@ const updateVoiceGuideTool = defineTool({
   },
 });
 
+// ---------- unattended runs (SPEC §14, Phase 17) ----------
+//
+// The bookkeeping of a scheduled task: where it starts reading mail, and
+// what it reports when it is done. Neither tool touches the owner's data
+// — they open and close a `sync_runs` row — so they return no writes:
+// nothing to undo, nothing for review mode to hold back, and a run can
+// always report in.
+
+const startRunTool = defineTool({
+  name: "start_run",
+  title: "Begin an unattended run",
+  description:
+    "Call this first on a scheduled run with nobody watching, and only then. It says where the last run stopped reading the owner's mail (`readMailFrom`) and gives the Gmail search to use (`mailQuery`), and returns a `runId` for finish_run. It is refused when the owner has switched unattended runs off in Rolo: stop and change nothing. If an earlier run did not finish, this one starts from the same place — read that mail again; every write is keyed on its message, so nothing is doubled. Not for a conversation with the owner: there, just do what they ask.",
+  scope: "write",
+  mutates: true,
+  input: z.strictObject({}),
+  run: (_args, ctx) => {
+    const res = startRun(ctx.now, ctx.grantId ?? null);
+    if (!res.ok) throw new ToolRefusal(res.error);
+    const run = res.run;
+    return {
+      summary: startSummary(run.runId),
+      writes: [],
+      data: {
+        runId: run.runId,
+        now: iso(ctx.now),
+        readMailFrom: iso(run.cursor),
+        readMailFromSetBy: run.cursorFrom === "owner" ? "the owner" : run.cursorFrom === "run" ? "the last run" : "default (a week before runs were switched on)",
+        mailQuery: run.mailQuery,
+        ...(run.interruptedRunId !== null
+          ? { previousRunDidNotFinish: true, note: "The run before this one never reported back. Read the mail again from readMailFrom; what it already recorded will be recognised." }
+          : {}),
+        lastFinishedRun: run.previous
+          ? { outcome: run.previous.status === "success" ? "complete" : "stopped_early", finishedAt: iso(run.previous.finishedAt), summary: clip(run.previous.summary, 600) }
+          : null,
+      },
+    };
+  },
+});
+
+const finishRunTool = defineTool({
+  name: "finish_run",
+  title: "Report an unattended run",
+  description:
+    "Call this last on a scheduled run, with the `runId` from start_run. `readThrough` is the time the newest message you went through was received — the next run starts there, so never give a time beyond what you actually read; leave it out if there was no mail. `outcome` is `complete`, or `stopped_early` if you could not get through everything (then `readThrough` is the last message you fully handled). `summary` is for the owner, in plain words: who wrote, what you recorded, what you left out and why. `forOwner` lists what only they can decide — a reply to answer, a second follow-up, a decline — one line each, with the contactId when it is about one person. Rolo counts what the run changed itself.",
+  scope: "write",
+  mutates: true,
+  input: z.strictObject({
+    runId: z.number().int().positive(),
+    outcome: z.enum(["complete", "stopped_early"]),
+    readThrough: dateArg.optional().describe("ISO-8601 received time of the newest message read, with timezone offset."),
+    mailRead: z.number().int().min(0).max(5000).optional().describe("How many messages you opened."),
+    summary: z.string().trim().min(1).max(RUN_SUMMARY_MAX),
+    forOwner: z
+      .array(
+        z.strictObject({
+          text: z.string().trim().min(1).max(RUN_NOTE_MAX),
+          contactId: z.number().int().positive().optional(),
+        })
+      )
+      .max(RUN_NOTES_MAX)
+      .optional(),
+  }),
+  run: (args, ctx) => {
+    const readThrough = args.readThrough === undefined ? null : parseDate(args.readThrough);
+    if (args.readThrough !== undefined && readThrough === null) throw new ToolRefusal("readThrough is not a date.");
+    const res = finishRun(
+      {
+        runId: args.runId,
+        outcome: args.outcome,
+        readThrough,
+        mailRead: args.mailRead ?? null,
+        summary: sanitizeAgentMarkdown(args.summary),
+        forOwner: (args.forOwner ?? []).map((n) => ({ text: cleanLine(n.text, RUN_NOTE_MAX), contactId: n.contactId ?? null })),
+      },
+      ctx.now
+    );
+    if (!res.ok) throw new ToolRefusal(res.error);
+    const run = res.run;
+    return {
+      summary: run.alreadyFinished
+        ? `Run ${run.runId} had already reported`
+        : `Finished run ${run.runId} — ${run.stats.changes} change${run.stats.changes === 1 ? "" : "s"}${run.stats.queued ? `, ${run.stats.queued} waiting` : ""}`,
+      writes: [],
+      data: {
+        ...(run.alreadyFinished ? { alreadyFinished: true, note: "This run had already reported; nothing was changed." } : { finished: true }),
+        runId: run.runId,
+        outcome: run.status === "success" ? "complete" : "stopped_early",
+        nextRunReadsFrom: iso(run.cursor),
+        counted: { changes: run.stats.changes, waitingForOwner: run.stats.queued, refusedOrFailed: run.stats.problems, byTool: run.stats.byTool },
+      },
+    };
+  },
+});
+
 // ---------- undo_agent_action ----------
 
 const undoTool = defineTool({
@@ -1396,5 +1493,7 @@ export const WRITE_TOOLS: AgentTool[] = [
   recordEmailOutcomeTool,
   proposeFirmTiersTool,
   suggestTagsTool,
+  startRunTool,
+  finishRunTool,
   undoTool,
 ];

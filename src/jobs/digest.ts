@@ -11,12 +11,17 @@ import {
   type DigestBrief,
   type DigestBriefInput,
 } from "@/lib/ai/digest";
-import { buildDigest, type DigestEmail, type DigestLead } from "@/lib/digest/build";
+import { buildDigest, type DigestEmail, type DigestInput, type DigestLead } from "@/lib/digest/build";
 import { getSmtpSettings, sendEmail } from "@/lib/digest/send";
 import { getSetting, setSetting } from "@/lib/settings";
 import { aiEnabled, callAi } from "@/server/ai-client";
 import { ownerVoiceContext } from "@/server/ai-voice";
 import { getTodayData, ownerTimezone, type TodayData } from "@/server/today-data";
+import { runCountsLine } from "@/lib/agent/autopilot";
+import { formatInZone } from "@/lib/time";
+import { countQueuedAgentCalls } from "@/server/agent/ledger";
+import { agentChangesSince, runsFinishedSince } from "@/server/agent/runs";
+import { AGENT_TOOLS } from "@/server/agent/tools";
 import { DAY_MS } from "@/lib/cadence/engine";
 
 // Digest = the Today page, mailed. Data comes from the same getTodayData
@@ -120,6 +125,46 @@ function briefInput(now: number, data: TodayData, dateLabel: string): DigestBrie
   };
 }
 
+/** How many of Claude's changes the email lists before "and N more". */
+const AGENT_CHANGES_SHOWN = 40;
+
+/**
+ * What Claude did since the last digest (SPEC §14, Phase 17): exactly the
+ * ledger rows the activity page would show for that stretch, plus the
+ * runs that reported in it. It goes in the email as a list and is never
+ * part of the brief's prompt — a run summary may describe mail Claude
+ * read, which is not the in-app model's to see.
+ */
+export function agentDigestSection(now: number, timezone: string): NonNullable<DigestInput["agent"]> | null {
+  const since = getSetting<number>("digest.last_sent_at") ?? now - 24 * HOUR_MS;
+  const { rows: changes, total } = agentChangesSince(since, AGENT_CHANGES_SHOWN);
+  const runs = runsFinishedSince(since, now);
+  if (total === 0 && runs.length === 0) return null;
+  const when = (ms: number) => formatInZone(timezone, ms, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const titles = new Map(AGENT_TOOLS.map((t) => [t.name, t.title]));
+  return {
+    runs: runs.map((r) => ({
+      when: when(r.finishedAt ?? r.startedAt),
+      counts: runCountsLine(r),
+      summary: r.summary,
+      stoppedEarly: r.status === "partial",
+    })),
+    forOwner: runs.flatMap((r) => r.forOwner.map((n) => ({ text: n.text, contactName: n.contactName }))),
+    changes: changes.map((c) => ({
+      // A proposal's stored summary is in the past tense of something that
+      // has not happened; name the action instead, as the activity page does.
+      summary:
+        c.status === "queued" || c.status === "rejected" || !c.summary
+          ? `${titles.get(c.tool) ?? c.tool}${c.contactName ? ` — ${c.contactName}` : ""}`
+          : c.summary,
+      when: when(c.createdAt),
+      state: c.status === "queued" ? "waiting" : c.status === "rejected" ? "rejected" : c.undone ? "undone" : "done",
+    })),
+    moreChanges: Math.max(0, total - changes.length),
+    waiting: countQueuedAgentCalls(),
+  };
+}
+
 async function writeBrief(input: DigestBriefInput): Promise<DigestBrief | null> {
   if (!aiEnabled()) return null;
   try {
@@ -174,11 +219,17 @@ export async function buildTodayDigest(
     day: "numeric",
   }).format(now);
   const input = briefInput(now, data, dateLabel);
-  const timeBound = hasTimeBoundItems(input);
+  const agent = agentDigestSection(now, data.timezone);
+  // What Claude changed or left to decide since the last digest is news,
+  // like a fresh job change: the model cannot call that morning quiet. A
+  // run that found nothing is not.
+  const agentNews = agent !== null && (agent.changes.length > 0 || agent.forOwner.length > 0);
+  const timeBound = hasTimeBoundItems(input) || agentNews;
   const appUrl = getSetting<string>("app_url") ?? "http://localhost:3000";
   const lists = {
     dateLabel,
     appUrl,
+    agent,
     reminders: input.reminders,
     dueContacts: data.dueContacts.map((c) => ({
       displayName: c.displayName,

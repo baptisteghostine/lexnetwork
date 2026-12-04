@@ -29,6 +29,21 @@ export type DigestInput = {
     reason?: string | null;
   }[];
   birthdays: { displayName: string; daysUntil: number; turns: number | null }[];
+  /**
+   * What Claude did through the connector since the last digest (SPEC §14,
+   * Phase 17): the runs that reported, what they left for the owner, and
+   * every change — the same rows the activity page lists. Agent-written
+   * text, so it is escaped like everything else here and never a link.
+   */
+  agent?: {
+    runs: { when: string; counts: string; summary: string | null; stoppedEarly: boolean }[];
+    forOwner: { text: string; contactName: string | null }[];
+    changes: { summary: string; when: string; state: "done" | "undone" | "waiting" | "rejected" }[];
+    /** Changes beyond the ones listed. */
+    moreChanges: number;
+    /** Proposals waiting for the owner right now, whenever they were made. */
+    waiting: number;
+  } | null;
   /** "Worth reconnecting" (SPEC §3) — optional so older callers/tests stand. */
   resurface?: {
     displayName: string;
@@ -70,6 +85,8 @@ function row(left: string, right: string): string {
 }
 
 export function buildDigest(input: DigestInput): DigestEmail {
+  const agent = input.agent ?? null;
+  const agentChanges = agent ? agent.changes.length + agent.moreChanges : 0;
   const counts = [
     input.dueContacts.length &&
       `${input.dueContacts.length} due`,
@@ -79,8 +96,11 @@ export function buildDigest(input: DigestInput): DigestEmail {
       `${input.changes.length} job change${input.changes.length > 1 ? "s" : ""}`,
     input.birthdays.length &&
       `${input.birthdays.length} birthday${input.birthdays.length > 1 ? "s" : ""}`,
+    agentChanges > 0 && `${agentChanges} by Claude`,
   ].filter(Boolean) as string[];
-  const empty = counts.length === 0;
+  // What Claude left for the owner to decide is a reason to send even
+  // when it changed nothing.
+  const empty = counts.length === 0 && (agent?.forOwner.length ?? 0) === 0;
 
   const lead = input.lead ?? null;
   const subject = lead
@@ -238,6 +258,55 @@ ${p.draft ? `<div style="margin-top:4px;padding:8px 10px;border-left:2px solid $
               }`
           )
           .join("\n")
+    );
+  }
+
+  if (agent && (agent.runs.length || agent.forOwner.length || agentChanges > 0)) {
+    const stateLabel = { done: "", undone: "undone", waiting: "waiting for you", rejected: "rejected" } as const;
+    const runRows = agent.runs
+      .map((r) =>
+        row(
+          `${r.stoppedEarly ? "Run stopped early" : "Run finished"} <span style="color:${MUTED}">· ${esc(r.counts)}</span>${
+            r.summary ? `<div style="margin-top:2px;font-size:12px;color:${MUTED};white-space:pre-wrap">${esc(r.summary)}</div>` : ""
+          }`,
+          esc(r.when)
+        )
+      )
+      .join("");
+    const ownerRows = agent.forOwner
+      .map((n) =>
+        row(
+          `<span style="color:${INDIGO};font-weight:600">For you</span> ${n.contactName ? `${esc(n.contactName)} — ` : ""}${esc(n.text)}`,
+          ""
+        )
+      )
+      .join("");
+    const changeRows = agent.changes
+      .map((c) =>
+        row(
+          c.state === "undone" ? `<span style="color:${MUTED};text-decoration:line-through">${esc(c.summary)}</span>` : esc(c.summary),
+          `${stateLabel[c.state] ? `${stateLabel[c.state]} · ` : ""}${esc(c.when)}`
+        )
+      )
+      .join("");
+    const more = agent.moreChanges > 0 ? row(`<span style="color:${MUTED}">and ${agent.moreChanges} more</span>`, "") : "";
+    parts.push(
+      section("Claude's activity", runRows + ownerRows + changeRows + more) +
+        `<p style="margin:8px 0 0;font-size:12px"><a href="${esc(input.appUrl)}/agent-activity" style="color:${INDIGO}">${
+          agent.waiting > 0 ? `Review ${agent.waiting} waiting for you →` : "See and undo changes →"
+        }</a></p>`
+    );
+    textParts.push(
+      "CLAUDE'S ACTIVITY\n" +
+        [
+          ...agent.runs.map(
+            (r) => `- ${r.stoppedEarly ? "Run stopped early" : "Run finished"} ${r.when} — ${r.counts}${r.summary ? `\n  ${r.summary.replace(/\n/g, "\n  ")}` : ""}`
+          ),
+          ...agent.forOwner.map((n) => `- For you: ${n.contactName ? `${n.contactName} — ` : ""}${n.text}`),
+          ...agent.changes.map((c) => `- ${c.summary}${stateLabel[c.state] ? ` (${stateLabel[c.state]})` : ""} — ${c.when}`),
+          ...(agent.moreChanges > 0 ? [`- and ${agent.moreChanges} more`] : []),
+          `${input.appUrl}/agent-activity`,
+        ].join("\n")
     );
   }
 

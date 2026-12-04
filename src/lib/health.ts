@@ -81,6 +81,12 @@ export function buildHealthIssues(input: {
   backupFailing: boolean;
   accounts: AccountHealthRow[];
   jobs: TerminalJobRow[];
+  /**
+   * Claude's scheduled run (SPEC §14, Phase 17): switched on by the owner
+   * and silent for two working days. `quietSince` is already worded — the
+   * day it last reported, or the day it was switched on.
+   */
+  agentRunOverdue?: { quietSince: string; everRan: boolean } | null;
 }): HealthIssue[] {
   const issues: HealthIssue[] = [];
   if (input.backupFailing) {
@@ -106,6 +112,16 @@ export function buildHealthIssues(input: {
       id: `job:${f.kind}`,
       message: `${JOB_LABELS[f.kind]} is failing${detail ? `: ${detail}` : "."}`,
       href: "/settings?tab=integrations",
+    });
+  }
+  if (input.agentRunOverdue) {
+    const { quietSince, everRan } = input.agentRunOverdue;
+    issues.push({
+      id: "agent-run",
+      message: everRan
+        ? `Claude's scheduled run has not reported since ${quietSince}. Check the scheduled task in Claude, or switch scheduled runs off in Settings → Claude connector.`
+        : `Claude's scheduled run was switched on ${quietSince} and has not reported yet. Check the scheduled task in Claude, or switch scheduled runs off in Settings → Claude connector.`,
+      href: "/settings?tab=connector",
     });
   }
   return issues;

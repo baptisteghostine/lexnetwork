@@ -88,3 +88,23 @@ describe("buildHealthIssues", () => {
     expect(issues[1].message).toContain("Network-updates email is failing");
   });
 });
+
+describe("Claude's scheduled run", () => {
+  const quiet = { backupFailing: false, accounts: [], jobs: [] };
+
+  it("says nothing unless a run is overdue", () => {
+    expect(buildHealthIssues(quiet)).toEqual([]);
+    expect(buildHealthIssues({ ...quiet, agentRunOverdue: null })).toEqual([]);
+  });
+
+  it("names the day it last reported, and where to fix it", () => {
+    const [issue] = buildHealthIssues({ ...quiet, agentRunOverdue: { quietSince: "Fri 4 Dec", everRan: true } });
+    expect(issue).toMatchObject({ id: "agent-run", href: "/settings?tab=connector" });
+    expect(issue.message).toMatch(/has not reported since Fri 4 Dec/);
+  });
+
+  it("before the first run, says it was switched on and never heard from", () => {
+    const [issue] = buildHealthIssues({ ...quiet, agentRunOverdue: { quietSince: "Tue 1 Dec", everRan: false } });
+    expect(issue.message).toMatch(/switched on Tue 1 Dec and has not reported yet/);
+  });
+});

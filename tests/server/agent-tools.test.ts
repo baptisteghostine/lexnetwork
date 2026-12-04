@@ -874,7 +874,8 @@ describe("nothing secret leaves, nothing is changed", () => {
     expect(tools.AGENT_TOOLS.filter((t) => t.scope === "write").map((t) => t.name)).toEqual([
       "log_interaction", "add_note", "create_reminder", "complete_reminder", "upsert_contact",
       "tag_contacts", "set_cadence", "save_whatsapp_summary", "save_campaign", "save_draft",
-      "update_voice_guide", "record_email_format", "record_email_outcome", "propose_firm_tiers", "suggest_tags", "undo_agent_action",
+      "update_voice_guide", "record_email_format", "record_email_outcome", "propose_firm_tiers", "suggest_tags",
+      "start_run", "finish_run", "undo_agent_action",
     ]);
     expect(tools.AGENT_TOOLS.filter((t) => t.scope === "write").every((t) => t.mutates)).toBe(true);
     for (const forbidden of [

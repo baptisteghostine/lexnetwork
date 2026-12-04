@@ -6,12 +6,16 @@ import { db, rawDb } from "@/db/client";
 import { integrationAccounts, jobs } from "@/db/schema";
 import { readBackupStatus } from "@/lib/backup/run";
 import { buildHealthIssues, JOB_LABELS, type HealthIssue } from "@/lib/health";
+import { ownerTimezone } from "@/lib/settings";
+import { formatInZone } from "@/lib/time";
+import { autopilotStatus } from "@/server/agent/runs";
 
 /**
  * Everything the app-wide banner has to say (SPEC §13, widened
- * 2026-09-19). Read on every page render, so it is three indexed reads:
- * the backup status, the integration accounts, and the terminal job rows
- * of the labelled kinds (pruned after a week, so the table stays small).
+ * 2026-09-19). Read on every page render, so it is a few indexed reads:
+ * the backup status, the integration accounts, the terminal job rows of
+ * the labelled kinds (pruned after a week, so the table stays small), and
+ * — only while the owner has scheduled runs on — the last agent run.
  */
 export function readHealthIssues(): HealthIssue[] {
   const accounts = db
@@ -37,9 +41,17 @@ export function readHealthIssues(): HealthIssue[] {
       )
     )
     .all();
+  const runs = autopilotStatus(Date.now());
   return buildHealthIssues({
     backupFailing: readBackupStatus(rawDb).failing,
     accounts,
     jobs: terminal,
+    agentRunOverdue:
+      runs.overdue && runs.quietSince !== null
+        ? {
+            quietSince: formatInZone(ownerTimezone(), runs.quietSince, { weekday: "short", day: "numeric", month: "short" }),
+            everRan: runs.lastFinishedAt !== null,
+          }
+        : null,
   });
 }
