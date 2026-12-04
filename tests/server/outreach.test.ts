@@ -197,9 +197,12 @@ describe("where each person stands, read off the timeline", () => {
     const groupId = campaign([id.ben]);
     const linked = wa.linkWhatsApp(id.ben, { number: "+44 7911 123456", savedName: "Ben" }, NOW - 5 * DAY);
     if (!linked.ok) throw new Error(linked.error);
-    wa.ingestWhatsAppMessages(linked.link, [{ key: "a", direction: "outbound", sentAt: NOW - 3 * 60 * MINUTE, kind: "text", body: "Coffee next week?" }], "export", NOW);
+    // Midday yesterday and two hours later: the same day in London whatever
+    // time the suite runs (three hours before "now" is yesterday at 01:00).
+    const midday = Math.floor((NOW - DAY) / DAY) * DAY + 12 * 60 * MINUTE;
+    wa.ingestWhatsAppMessages(linked.link, [{ key: "a", direction: "outbound", sentAt: midday, kind: "text", body: "Coffee next week?" }], "export", NOW);
     expect(stageOf(groupId, id.ben).stage).toBe("awaiting_reply");
-    wa.ingestWhatsAppMessages(linked.link, [{ key: "b", direction: "inbound", sentAt: NOW - 60 * MINUTE, kind: "text", body: "Yes!" }], "export", NOW);
+    wa.ingestWhatsAppMessages(linked.link, [{ key: "b", direction: "inbound", sentAt: midday + 120 * MINUTE, kind: "text", body: "Yes!" }], "export", NOW);
     // One timeline row for the day, dated to the owner's message — but the stage knows who wrote last.
     expect(rows("SELECT direction FROM interactions WHERE source = 'whatsapp'")).toEqual([{ direction: "outbound" }]);
     expect(stageOf(groupId, id.ben).stage).toBe("your_move");
