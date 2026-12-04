@@ -9,7 +9,9 @@ import {
   approveQueuedCall,
   rejectQueuedCall,
 } from "@/server/agent/tools";
+import { setAutopilotEnabled, setAutopilotReadFrom } from "@/server/agent/runs";
 import { undoAgentCall } from "@/server/agent/undo";
+import { startOfLocalDay } from "@/server/outreach-core";
 
 // What the owner does about an agent's writes (SPEC §14, Phase 15): take
 // one back, approve or turn down a proposal, and choose whether writes
@@ -61,4 +63,23 @@ export async function setAgentWriteModeAction(mode: string): Promise<void> {
   setSetting(AGENT_WRITE_MODE_KEY, mode === "review" ? "review" : "apply");
   revalidatePath("/settings");
   revalidatePath("/agent-activity");
+}
+
+/** The owner's switch for scheduled runs (SPEC §14, Phase 17). Off: `start_run` is refused. */
+export async function setAutopilotAction(enabled: boolean): Promise<void> {
+  await requireAuth();
+  setAutopilotEnabled(enabled === true);
+  revalidatePath("/settings");
+  revalidatePath("/agent-activity");
+}
+
+/** "Read mail again from": the next run starts at the beginning of that day, the owner's time. */
+export async function setAutopilotReadFromAction(day: string): Promise<OwnerActionResult> {
+  await requireAuth();
+  const at = typeof day === "string" ? startOfLocalDay(day) : null;
+  if (at === null) return { ok: false, error: "Pick a date." };
+  const res = setAutopilotReadFrom(at);
+  if (!res.ok) return res;
+  revalidatePath("/settings");
+  return { ok: true, message: "The next run reads mail from that day." };
 }

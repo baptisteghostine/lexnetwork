@@ -2,10 +2,12 @@ import Link from "next/link";
 
 import { AgentActivityList } from "@/components/agent-activity-list";
 import { requireAuth } from "@/lib/auth";
+import { runCountsLine } from "@/lib/agent/autopilot";
 import { describeArgs } from "@/lib/agent/writes";
 import { ownerTimezone } from "@/lib/settings";
-import { formatInZone } from "@/lib/time";
+import { formatInZone, now } from "@/lib/time";
 import { listAgentActivity } from "@/server/agent/ledger";
+import { listRuns, readAutopilot } from "@/server/agent/runs";
 import { agentWriteMode, AGENT_TOOLS } from "@/server/agent/tools";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +30,11 @@ export default async function AgentActivityPage({
   const mode = agentWriteMode();
   const titles = new Map(AGENT_TOOLS.map((t) => [t.name, t.title]));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // Scheduled runs (Phase 17): the last few, on the first page only.
+  const runs = page === 1 ? listRuns(5, now()) : [];
+  const runsOn = readAutopilot().enabled;
+  const stamp = (ms: number) =>
+    formatInZone(zone, ms, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
   return (
     <div>
@@ -52,6 +59,67 @@ export default async function AgentActivityPage({
           ? "Claude's changes wait here until you approve them."
           : "What Claude has added to Rolo. Each change can be undone; undo leaves alone anything you have edited since."}
       </p>
+      {runs.length > 0 ? (
+        <section data-testid="agent-runs" className="border-b border-border px-5 py-3">
+          <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Scheduled runs{runsOn ? "" : " — switched off"}
+          </h2>
+          <ul className="mt-1.5 space-y-2">
+            {runs.map((run) => (
+              <li key={run.id} data-testid="agent-run" className="text-xs">
+                <p>
+                  <span
+                    className={
+                      run.status === "success"
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : run.status === "running"
+                          ? "text-muted-foreground"
+                          : "text-amber-600 dark:text-amber-400"
+                    }
+                  >
+                    {run.status === "success"
+                      ? "Finished"
+                      : run.status === "partial"
+                        ? "Stopped early"
+                        : run.status === "running"
+                          ? "Running"
+                          : "Did not finish"}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {stamp(run.finishedAt ?? run.startedAt)}
+                    {run.status === "success" || run.status === "partial" ? ` · ${runCountsLine(run)}` : ""}
+                  </span>
+                </p>
+                {/* Agent-written text: shown as plain text, never rendered. */}
+                {run.summary ? (
+                  <p className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{run.summary}</p>
+                ) : null}
+                {run.forOwner.length > 0 ? (
+                  <ul className="mt-1 space-y-0.5">
+                    {run.forOwner.map((note, i) => (
+                      <li key={i} className="flex gap-1.5">
+                        <span className="shrink-0 font-medium text-primary">For you</span>
+                        <span className="min-w-0 break-words">
+                          {note.contactId !== null ? (
+                            <>
+                              <Link href={`/contacts/${note.contactId}`} className="font-medium underline-offset-2 hover:underline">
+                                {note.contactName}
+                              </Link>
+                              {" — "}
+                            </>
+                          ) : null}
+                          {note.text}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {rows.length === 0 ? (
         <p className="px-5 py-10 text-center text-xs text-muted-foreground">
           Nothing yet. When Claude logs an exchange, writes a note or adds a person, it shows up here.

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 
 import { expect, test, type APIRequestContext } from "playwright/test";
 
-import { E2E_PASSWORD } from "./helpers";
+import { E2E_PASSWORD, openE2eDb } from "./helpers";
 
 // SPEC §14, Phase 14: the agent connector over real HTTP and a real
 // browser — discovery, registration, the consent screen, the token
@@ -327,7 +327,7 @@ test("asked for write, the consent screen makes it the owner's choice", async ({
   expect(full.scope).toBe("read write");
   writer.accessToken = full.access_token;
   const list = await mcp(request, writer.accessToken, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  expect((list.message!.result as { tools: unknown[] }).tools).toHaveLength(31);
+  expect((list.message!.result as { tools: unknown[] }).tools).toHaveLength(33);
 
   await page.goto("/settings?tab=connector");
   await expect(page.getByText(/Read and add · connected/)).toBeVisible();
@@ -465,4 +465,132 @@ test("with 'Ask me first', nothing changes until the owner approves; a rejection
   await page.goto("/settings?tab=connector");
   await page.getByLabel(/Apply straight away/).check();
   await expect(page.getByLabel(/Apply straight away/)).toBeChecked();
+  // The radio shows the choice at once; wait until it has been saved, or
+  // the test ends first and the next one finds "Ask me first" still on.
+  await expect
+    .poll(() => {
+      const db = openE2eDb();
+      try {
+        return (db.prepare("SELECT value FROM settings WHERE key = 'agent.write_mode'").get() as { value: string } | undefined)?.value;
+      } finally {
+        db.close();
+      }
+    })
+    .toBe('"apply"');
+});
+
+// Phase 17: a scheduled run, over real HTTP and in a real browser — the
+// owner's switch, the run as Claude drives it, what the owner then sees,
+// and the banner when the task goes quiet.
+test("a scheduled run needs the owner's switch, reports on the activity page, and is missed when it goes quiet", async ({
+  page,
+  request,
+}) => {
+  // Off by default: Rolo refuses to start one, whatever is scheduled in Claude.
+  const early = await callTool(request, writer.accessToken, "start_run", {});
+  expect(early.isError).toBe(true);
+  expect(String(early.data.error)).toMatch(/switched off in Rolo/);
+
+  await page.goto("/settings?tab=connector");
+  const card = page.getByTestId("autopilot-card");
+  await expect(card.getByTestId("autopilot-toggle")).not.toBeChecked();
+  await expect(card.getByTestId("autopilot-prompt")).toHaveCount(0);
+  // Until the page has hydrated a tick does nothing; tick until it takes.
+  await expect(async () => {
+    await card.getByTestId("autopilot-toggle").check();
+    await expect(card.getByTestId("autopilot-last-run")).toContainText("none has reported yet", { timeout: 2000 });
+  }).toPass();
+  // The box is disabled while the choice is being saved.
+  await expect(card.getByTestId("autopilot-toggle")).toBeEnabled();
+  // The instructions to paste are there in full, and say how a run begins and ends.
+  const prompt = await card.getByTestId("autopilot-prompt").inputValue();
+  expect(prompt).toMatch(/Call Rolo's start_run/);
+  expect(prompt).toMatch(/Call finish_run/);
+  expect(prompt).toMatch(/Never send, reply to, forward/);
+  await page.reload();
+  await expect(card.getByTestId("autopilot-toggle")).toBeChecked();
+
+  // The run, as the task makes it.
+  const started = await callTool(request, writer.accessToken, "start_run", {});
+  expect(started.isError).toBe(false);
+  expect(String(started.data.mailQuery)).toMatch(/^after:\d+ -category:promotions/);
+  const logged = await callTool(request, writer.accessToken, "log_interaction", {
+    contactId: writer.contactId,
+    kind: "email",
+    direction: "inbound",
+    occurredAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    subject: "RE: E2E scheduled run",
+    category: "reply",
+    idempotencyKey: "gmail:e2e-run-1",
+  });
+  expect(logged.data).toMatchObject({ logged: true });
+  const readThrough = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const finished = await callTool(request, writer.accessToken, "finish_run", {
+    runId: started.data.runId,
+    outcome: "complete",
+    readThrough,
+    mailRead: 3,
+    summary: "Zara replied about the scheduled run.\nTwo newsletters skipped. <b>not markup</b>",
+    forOwner: [{ text: "Zara asked for a time next week.", contactId: writer.contactId }],
+  });
+  expect(finished.data).toMatchObject({ finished: true, nextRunReadsFrom: readThrough, counted: { changes: 1, byTool: { log_interaction: 1 } } });
+
+  // What the owner sees: the run, its words as plain text, the decision it left, and the change itself below.
+  await page.goto("/agent-activity");
+  const run = page.getByTestId("agent-run").first();
+  await expect(run).toContainText("Finished");
+  await expect(run).toContainText("3 messages read · 1 change");
+  await expect(run).toContainText("Two newsletters skipped. <b>not markup</b>");
+  await expect(run.locator("b")).toHaveCount(0);
+  await expect(run.getByText("For you")).toBeVisible();
+  await expect(run.getByRole("link", { name: "Zara Quicklog" })).toBeVisible();
+  await expect(run).toContainText("Zara asked for a time next week.");
+  await expect(page.getByTestId("agent-activity-row").filter({ hasText: "RE: E2E scheduled run" })).toHaveCount(1);
+  // The run's own bookkeeping is not a change to review or undo.
+  await expect(page.getByTestId("agent-activity-row").filter({ hasText: /Started run|Finished run/ })).toHaveCount(0);
+
+  await page.goto("/settings?tab=connector");
+  await expect(card.getByTestId("autopilot-last-run")).toContainText("finished · 3 messages read · 1 change");
+  // "Read again from": the next run starts at the day the owner picked.
+  const day = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await expect(async () => {
+    await card.getByLabel("Read mail again from").fill(day);
+    await card.getByRole("button", { name: "Read again from this day" }).click();
+    await expect(card.getByText("The next run reads mail from that day.")).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await page.reload();
+  await expect(card.getByTestId("autopilot-read-from")).toContainText("(set by you)");
+  const again = await callTool(request, writer.accessToken, "start_run", {});
+  expect(again.data.readMailFromSetBy).toBe("the owner");
+  expect(String(again.data.readMailFrom).slice(0, 10) <= day).toBe(true);
+
+  // No banner while it is reporting…
+  await page.goto("/today");
+  await expect(page.getByText(/Claude's scheduled run has not reported/)).toHaveCount(0);
+  // …one when it has been silent for more than two working days (a week, here)…
+  const db = openE2eDb();
+  try {
+    const week = 7 * 24 * 60 * 60 * 1000;
+    db.prepare("UPDATE sync_runs SET finished_at = finished_at - ?, started_at = started_at - ? WHERE kind = 'agent_run'").run(week, week);
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'agent.autopilot'").get() as { value: string };
+    const setting = JSON.parse(row.value) as { enabledAt: number };
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'agent.autopilot'").run(JSON.stringify({ ...setting, enabledAt: setting.enabledAt - week }));
+  } finally {
+    db.close();
+  }
+  await page.reload();
+  await expect(page.getByText(/Claude's scheduled run has not reported since/)).toBeVisible();
+  // …and none once the owner switches runs off. Leave it off for later specs.
+  await page.goto("/settings?tab=connector");
+  await expect(async () => {
+    await card.getByTestId("autopilot-toggle").uncheck();
+    await expect(card.getByTestId("autopilot-prompt")).toHaveCount(0, { timeout: 2000 });
+  }).toPass();
+  await expect(card.getByTestId("autopilot-toggle")).toBeEnabled();
+  await page.reload();
+  await expect(card.getByTestId("autopilot-toggle")).not.toBeChecked();
+  await page.goto("/today");
+  await expect(page.getByText(/Claude's scheduled run has not reported/)).toHaveCount(0);
+  const off = await callTool(request, writer.accessToken, "start_run", {});
+  expect(off.isError).toBe(true);
 });

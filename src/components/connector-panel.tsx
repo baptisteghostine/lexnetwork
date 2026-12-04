@@ -1,11 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { revokeGrantAction } from "@/server/agent/consent";
-import { setAgentWriteModeAction } from "@/server/agent/owner-actions";
+import {
+  setAgentWriteModeAction,
+  setAutopilotAction,
+  setAutopilotReadFromAction,
+} from "@/server/agent/owner-actions";
 
 // Settings → Claude connector (SPEC §14): the address to paste into
 // Claude, which apps the owner has let in, a way to shut each out, and
@@ -49,6 +53,143 @@ function CopyRow({ label, value }: { label: string; value: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+export type ConnectorAutopilot = {
+  enabled: boolean;
+  /** "Thu 3 Dec, 08:02 — finished · 12 messages read · 3 changes", or null before the first run. */
+  lastRun: string | null;
+  /** True when the last run to start never reported back. */
+  lastRunFailed: boolean;
+  /** Mail has been read through this moment, in words. */
+  readFrom: string;
+  /** The same as YYYY-MM-DD in the owner's zone, for the date field. */
+  readFromDay: string;
+  today: string;
+  /** The instructions the owner pastes into the scheduled task. */
+  prompt: string;
+};
+
+function AutopilotCard({ autopilot }: { autopilot: ConnectorAutopilot }) {
+  const [pending, start] = useTransition();
+  const [enabled, setEnabled] = useState(autopilot.enabled);
+  // Read from the field when the button is pressed, not kept in state: a
+  // date typed before the page has finished loading is then still there.
+  const dayField = useRef<HTMLInputElement>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3" data-testid="autopilot-card">
+      <h3 className="text-[13px] font-medium">Scheduled runs</h3>
+      <p className="text-xs text-muted-foreground">
+        A scheduled task in Claude can read your forwarded mail on weekdays and keep Rolo current
+        without being asked: real replies logged, arranged calls and &ldquo;write to me in
+        January&rdquo; turned into reminders, one-week follow-ups drafted. It never sends
+        anything. What it did, and what it left for you to decide, is on the activity page and in
+        the daily digest.
+      </p>
+      <label className="flex items-start gap-2 text-xs">
+        <input
+          type="checkbox"
+          data-testid="autopilot-toggle"
+          checked={enabled}
+          disabled={pending}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setEnabled(next);
+            start(() => setAutopilotAction(next));
+          }}
+          className="mt-0.5 size-3.5 accent-primary"
+        />
+        <span>
+          <span className="font-medium">Allow scheduled runs</span>
+          <span className="text-muted-foreground">
+            {" "}
+            — while this is off Rolo refuses to start one, whatever is scheduled in Claude. While
+            it is on, Rolo tells you if no run has reported for two working days.
+          </span>
+        </span>
+      </label>
+      {enabled ? (
+        <div className="space-y-3 border-t border-border pt-2">
+          <p className="text-xs" data-testid="autopilot-last-run">
+            <span className="text-muted-foreground">Last run: </span>
+            {autopilot.lastRun ?? "none has reported yet."}
+            {autopilot.lastRunFailed ? (
+              <span className="text-amber-600 dark:text-amber-400"> The run after it did not finish.</span>
+            ) : null}
+          </p>
+          <div className="space-y-1">
+            <p className="text-xs">
+              <span className="text-muted-foreground">Mail is read from: </span>
+              <span data-testid="autopilot-read-from">{autopilot.readFrom}</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                aria-label="Read mail again from"
+                ref={dayField}
+                defaultValue={autopilot.readFromDay}
+                max={autopilot.today}
+                className="rounded border border-border bg-background px-2 py-1 text-xs"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() =>
+                  start(async () => {
+                    const res = await setAutopilotReadFromAction(dayField.current?.value ?? "");
+                    setMessage(res.ok ? { ok: true, text: res.message } : { ok: false, text: res.error });
+                  })
+                }
+              >
+                Read again from this day
+              </Button>
+              {message ? (
+                <span className={`text-xs ${message.ok ? "text-muted-foreground" : "text-red-600 dark:text-red-400"}`}>
+                  {message.text}
+                </span>
+              ) : null}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Reading mail twice adds nothing twice: what is already in Rolo is recognised.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-muted-foreground">Set it up in Claude</p>
+            <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
+              <li>Create a scheduled task for weekdays — a morning and a late-afternoon run is enough.</li>
+              <li>
+                Give it the Gmail and Rolo connectors, and set Rolo&apos;s tools to &ldquo;Always
+                allow&rdquo; for it: a run with nobody watching cannot stop to ask. Leave
+                Gmail&apos;s send, reply and forward tools on &ldquo;Needs approval&rdquo;.
+              </li>
+              <li>Paste this as its instructions.</li>
+            </ol>
+            <textarea
+              readOnly
+              data-testid="autopilot-prompt"
+              value={autopilot.prompt}
+              rows={8}
+              className="w-full resize-y rounded border border-border bg-muted px-2 py-1.5 font-mono text-[11px] leading-relaxed"
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                await navigator.clipboard.writeText(autopilot.prompt);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? "Copied" : "Copy instructions"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -97,6 +238,7 @@ export function ConnectorPanel({
   calls,
   writeMode,
   queued,
+  autopilot,
 }: {
   url: string;
   isHttps: boolean;
@@ -106,6 +248,7 @@ export function ConnectorPanel({
   writeMode: "apply" | "review";
   /** Proposals waiting for the owner on the activity page. */
   queued: number;
+  autopilot: ConnectorAutopilot;
 }) {
   const [modePending, startMode] = useTransition();
   // Shown as chosen the moment it is clicked; the server catches up.
@@ -195,6 +338,8 @@ export function ConnectorPanel({
           ))}
         </fieldset>
       </div>
+
+      <AutopilotCard autopilot={autopilot} />
 
       <div className="rounded-md border border-border p-3">
         <h3 className="text-[13px] font-medium">Recent requests</h3>

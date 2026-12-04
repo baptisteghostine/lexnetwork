@@ -11,13 +11,15 @@ import {
   KeepInTouchSettings,
   NotificationSettings,
 } from "@/components/settings-form";
+import { AUTOPILOT_PROMPT, runCountsLine } from "@/lib/agent/autopilot";
 import { MCP_PATH, STATIC_CLIENT_ID } from "@/lib/agent/oauth";
 import { requireAuth } from "@/lib/auth";
 import { ownerTimezone } from "@/lib/settings";
-import { formatInZone } from "@/lib/time";
+import { formatInZone, localDateKey, now } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { listActiveGrants } from "@/server/agent/grants";
 import { countQueuedAgentCalls, listRecentAgentCalls } from "@/server/agent/ledger";
+import { autopilotStatus, listRuns } from "@/server/agent/runs";
 import { agentWriteMode } from "@/server/agent/tools";
 import { listCustomFields } from "@/server/custom-fields";
 import { readDataStatus } from "@/server/data";
@@ -101,6 +103,26 @@ export default async function SettingsPage({
               connectedAt: when(g.createdAt),
               lastUsed: g.lastUsedAt === null ? null : when(g.lastUsedAt),
             })),
+            autopilot: (() => {
+              const at = now();
+              const status = autopilotStatus(at);
+              const [latest] = listRuns(1, at);
+              const finished = listRuns(5, at).find((r) => r.status === "success" || r.status === "partial");
+              return {
+                enabled: status.enabled,
+                lastRun: finished
+                  ? `${when(finished.finishedAt ?? finished.startedAt)} — ${finished.status === "partial" ? "stopped early" : "finished"} · ${runCountsLine(finished)}`
+                  : null,
+                lastRunFailed: latest !== undefined && latest.status === "failed",
+                readFrom:
+                  status.cursorFrom === "default"
+                    ? `${when(status.cursor)} (a week back, until the first run reports)`
+                    : `${when(status.cursor)}${status.cursorFrom === "owner" ? " (set by you)" : ""}`,
+                readFromDay: localDateKey(zone, status.cursor),
+                today: localDateKey(zone, at),
+                prompt: AUTOPILOT_PROMPT,
+              };
+            })(),
             writeMode: agentWriteMode(),
             queued: countQueuedAgentCalls(),
             calls: listRecentAgentCalls(15).map((c) => ({
@@ -199,6 +221,7 @@ export default async function SettingsPage({
               calls={connector.calls}
               writeMode={connector.writeMode}
               queued={connector.queued}
+              autopilot={connector.autopilot}
             />
           )}
           {tab === "data" && dataStatus && <DataPanel status={dataStatus} />}
