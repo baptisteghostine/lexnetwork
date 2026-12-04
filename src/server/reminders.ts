@@ -23,10 +23,19 @@ function revalidateReminderViews(contactId?: number | null) {
   if (contactId) revalidatePath(`/contacts/${contactId}`);
 }
 
+/**
+ * A moment a reminder can be due at or snoozed to. Actions are callable
+ * with any number: one far outside the calendar is stored, and then the
+ * Reminders page cannot format it and stops rendering for good.
+ */
+const MAX_AHEAD_MS = 20 * 365 * 24 * 60 * 60 * 1000;
+const sane = (ms: number, now = Date.now()) =>
+  Number.isInteger(ms) && ms > Date.UTC(2000, 0, 1) && ms < now + MAX_AHEAD_MS;
+
 const createInput = z.object({
   title: z.string().trim().min(1).max(REMINDER_TITLE_MAX),
   body: z.string().trim().max(REMINDER_BODY_MAX).optional().default(""),
-  dueAt: z.number().int().positive(),
+  dueAt: z.number().int().refine((ms) => sane(ms), "That date is too far away to be a reminder."),
   rrule: z.string().trim().max(200).optional().default(""),
   contactId: z.number().int().positive().nullable().optional().default(null),
 });
@@ -74,7 +83,7 @@ export async function snoozeReminderAction(
   await requireAuth();
   const r = db.select().from(reminders).where(eq(reminders.id, id)).get();
   if (!r || r.completedAt !== null) return;
-  if (!Number.isInteger(untilMs) || untilMs <= Date.now()) return;
+  if (!sane(untilMs) || untilMs <= Date.now()) return;
   db.update(reminders)
     .set({
       snoozedUntil: untilMs,
@@ -128,6 +137,14 @@ export async function updateReminderAction(
     if (rrule === null) return { error: RRULE_ERROR };
   }
 
+  // Attached to someone deleted in another tab since the form opened:
+  // say so, rather than failing on the foreign key.
+  if (
+    p.contactId !== null &&
+    !db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, p.contactId)).get()
+  ) {
+    return { error: "That contact no longer exists. Detach it, or pick someone else." };
+  }
   const now = Date.now();
   const moved = !sameMinute(p.dueAt, r.dueAt);
   const dueAt = moved ? p.dueAt : r.dueAt;

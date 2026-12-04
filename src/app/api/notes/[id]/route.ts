@@ -46,7 +46,9 @@ export async function PUT(
   const before = mentionedContactIds(noteId);
   db.transaction(() => {
     db.update(notes)
-      .set({ bodyMd, updatedAt: Date.now() })
+      // The AI summary described the old text; once the note changes it
+      // goes (and can be asked for again if the note is still long).
+      .set({ bodyMd, updatedAt: Date.now(), ...(bodyMd !== note.bodyMd ? { summaryAi: null } : {}) })
       .where(eq(notes.id, noteId))
       .run();
     // note_mentions rows are always derived from the body — resync fully.

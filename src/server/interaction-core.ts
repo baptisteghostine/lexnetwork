@@ -61,6 +61,9 @@ export type RecordInteractionResult =
     }
   | CoreError;
 
+/** Clocks disagree by a little; a whole day ahead is a mistake. */
+const FUTURE_SLACK_MS = 10 * 60 * 1000;
+
 function contactExists(contactId: number): boolean {
   return (
     db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, contactId)).get() !==
@@ -72,6 +75,12 @@ export function recordInteraction(input: RecordInteractionInput): RecordInteract
   if (!INTERACTION_KINDS.includes(input.kind)) return { ok: false, error: "Unknown interaction kind." };
   if (!Number.isInteger(input.occurredAt) || input.occurredAt <= 0) {
     return { ok: false, error: "occurredAt must be a timestamp in milliseconds." };
+  }
+  // Something that has happened. A date typed a year ahead by mistake
+  // otherwise becomes the "last interaction", moves the next touch a year
+  // out, and the person silently leaves the due list.
+  if (input.occurredAt > Date.now() + FUTURE_SLACK_MS) {
+    return { ok: false, error: "That date is in the future. Log things once they have happened — for something planned, set a reminder." };
   }
   const direction = input.direction ?? null;
   if (direction !== null && direction !== "inbound" && direction !== "outbound") {

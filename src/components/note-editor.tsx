@@ -151,6 +151,7 @@ export function NoteEditor({
   const dirty = useRef(false);
 
   // --- mention autocomplete state ---
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [mentionResults, setMentionResults] = useState<MentionResult[]>([]);
   const [mentionKind, setMentionKind] = useState<"contact" | "group">(
     "contact"
@@ -262,21 +263,34 @@ export function NoteEditor({
 
   const uploadFiles = async (files: FileList | File[]) => {
     const ta = textareaRef.current;
+    const failed: string[] = [];
     for (const file of Array.from(files)) {
       const fd = new FormData();
       fd.set("noteId", String(noteId));
       fd.set("file", file);
       const res = await fetch("/api/attachments", { method: "POST", body: fd });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        failed.push(file.name);
+        continue;
+      }
       const info = (await res.json()) as AttachmentInfo;
       const snippet = info.isImage
         ? `\n![${info.filename}](${info.url})\n`
         : `\n[${info.filename}](${info.url})\n`;
-      const caret = ta ? ta.selectionStart : body.length;
-      const next = body.slice(0, caret) + snippet + body.slice(caret);
+      // Into the text as it is *now*: whatever was typed while the file
+      // was uploading stays, and a second file does not replace the first.
+      const current = latestBody.current;
+      const caret = ta ? Math.min(ta.selectionStart, current.length) : current.length;
+      const next = current.slice(0, caret) + snippet + current.slice(caret);
+      latestBody.current = next;
       setBody(next);
       scheduleSave(next);
     }
+    setUploadError(
+      failed.length > 0
+        ? `Could not attach ${failed.join(", ")} — a file must be under 25 MB and not empty.`
+        : null
+    );
     router.refresh();
   };
 
@@ -315,6 +329,11 @@ export function NoteEditor({
               ? "save failed — retrying on next edit"
               : "saved"}
         </span>
+        {uploadError ? (
+          <span role="alert" className="text-xs text-destructive">
+            {uploadError}
+          </span>
+        ) : null}
         {editing ? (
           <>
             <label className="cursor-pointer hover:text-foreground">

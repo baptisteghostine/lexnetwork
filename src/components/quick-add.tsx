@@ -50,6 +50,7 @@ export function QuickAdd() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "q") {
         e.preventDefault();
+        setDate(todayLocalISO());
         setOpen(true);
       }
     };
@@ -99,12 +100,15 @@ export function QuickAdd() {
   };
 
   const submit = () => {
+    // One log per press: Enter twice in a row must not make two.
+    if (pending) return;
     if (!picked || title.trim().length === 0) {
       setError("Pick a person and say what happened.");
       return;
     }
-    // Noon local time: stable across timezones, never "yesterday".
-    const occurredAt = new Date(`${date}T12:00:00`).getTime();
+    // Noon local time: stable across timezones, never "yesterday" — but
+    // never later than now, which noon is for anything logged in the morning.
+    const occurredAt = Math.min(new Date(`${date}T12:00:00`).getTime(), Date.now());
     start(async () => {
       const result = await quickLogAction({
         ...(picked.id !== null
@@ -134,6 +138,7 @@ export function QuickAdd() {
             // The button also lives in the phone drawer; the dialog should
             // not open over an open drawer.
             window.dispatchEvent(new Event("rolo:close-drawer"));
+            setDate(todayLocalISO());
             setOpen(true);
           }}
         >
@@ -146,6 +151,9 @@ export function QuickAdd() {
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
+          // Today, as of opening — a tab left open since Monday must not
+          // pre-fill Monday on Thursday.
+          if (next) setDate(todayLocalISO());
           if (!next) reset();
         }}
       >
@@ -224,7 +232,9 @@ export function QuickAdd() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") submit();
+                // The Enter that accepts Japanese, Chinese or Korean input
+                // is not "log this".
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
               }}
             />
             <div className="flex items-center justify-between gap-2">

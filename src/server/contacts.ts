@@ -18,9 +18,11 @@ import {
   contactSocials,
   contactTags,
   groupMembers,
+  groups,
   noteMentions,
   notes,
   reminders,
+  tags,
 } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { recomputeContact } from "@/lib/cadence/recompute";
@@ -34,7 +36,8 @@ import {
 } from "@/lib/contacts/normalize";
 import { toE164 } from "@/lib/imports/phone";
 import { getSetting } from "@/lib/settings";
-import { relinkAttendeeEmails } from "@/server/sync/calendar";
+import { unlinkMentionsOf } from "@/server/note-sync";
+import { relinkAttendeeEmails, repointAttendeeContact } from "@/server/sync/calendar";
 
 const emailRow = z.object({
   email: z.string().trim().email(),
@@ -95,6 +98,51 @@ type ScalarFieldName =
   | "description_md"
   | "birthday";
 
+/**
+ * Rows added with "Add" and left empty are not mistakes to report — they
+ * are nothing. Dropped before validation, which used to answer an empty
+ * row with "emails.0.email: Invalid email address".
+ */
+function dropBlankRows(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  const keep = (list: unknown, field: string) =>
+    Array.isArray(list)
+      ? list.filter((row) => typeof (row as Record<string, unknown> | null)?.[field] === "string" && ((row as Record<string, string>)[field]).trim() !== "")
+      : list;
+  out.emails = keep(out.emails, "email");
+  out.phones = keep(out.phones, "phone");
+  out.socials = keep(out.socials, "url");
+  return out;
+}
+
+const FIELD_WORDS: Record<string, string> = {
+  firstName: "First name",
+  lastName: "Last name",
+  title: "Title",
+  company: "Company",
+  location: "Location",
+  bio: "Bio",
+  descriptionMd: "Notes about this person",
+  birthdayYear: "Birthday year",
+  emails: "Email",
+  phones: "Phone",
+  socials: "Link",
+};
+
+/** A validation failure in the words on the form: "Link 2 is not a web address." */
+function describeIssue(issue: { path: PropertyKey[]; message: string; code?: string; maximum?: unknown }): string {
+  const [field, index] = issue.path;
+  const name = FIELD_WORDS[String(field)] ?? "A field";
+  const which = typeof index === "number" ? `${name} ${index + 1}` : name;
+  if (issue.code === "too_big" && typeof issue.maximum === "number") {
+    return `${which} is too long — ${issue.maximum.toLocaleString("en-GB")} characters at most.`;
+  }
+  if (String(field) === "emails") return `${which} is not an email address.`;
+  if (String(field) === "socials") return `${which} is not a web address.`;
+  return `${which}: ${issue.message}`;
+}
+
 function parsePayload(formData: FormData): ContactPayload | { error: string } {
   let raw: unknown;
   try {
@@ -102,10 +150,9 @@ function parsePayload(formData: FormData): ContactPayload | { error: string } {
   } catch {
     return { error: "Malformed form payload." };
   }
-  const parsed = contactPayload.safeParse(raw);
+  const parsed = contactPayload.safeParse(dropBlankRows(raw));
   if (!parsed.success) {
-    const first = parsed.error.issues[0];
-    return { error: `${first.path.join(".")}: ${first.message}` };
+    return { error: describeIssue(parsed.error.issues[0]) };
   }
   const p = parsed.data;
   if (!isValidBirthday(p.birthdayMonth, p.birthdayDay)) {
@@ -143,63 +190,103 @@ function scalarValues(p: ContactPayload) {
   };
 }
 
+/**
+ * Bring the contact's emails, phones and links to what the form holds —
+ * changing only what differs. A row the owner did not touch keeps its
+ * source, its creation time and (for links) its handle: rewriting every
+ * row as "typed by you" on each save made imported addresses look
+ * hand-edited, and took away an agent's ability to undo what it added
+ * (its undo recognises its own rows by source and time). Duplicates in
+ * the form collapse instead of failing on the unique index.
+ */
 function writeMultiValueRows(contactId: number, p: ContactPayload, now: number) {
-  db.delete(contactEmails).where(eq(contactEmails.contactId, contactId)).run();
-  const seenEmails = new Set<string>();
-  p.emails.forEach((e, i) => {
+  // ---- emails, keyed by normalised address
+  const wantEmails = new Map<string, { email: string; label: string | null; priority: number }>();
+  p.emails.forEach((e) => {
     const normalized = normalizeEmail(e.email);
-    if (seenEmails.has(normalized)) return;
-    seenEmails.add(normalized);
-    db.insert(contactEmails)
-      .values({
-        contactId,
-        email: e.email,
-        emailNormalized: normalized,
-        label: e.label || null,
-        priority: i,
-        source: "user",
-        createdAt: now,
-      })
-      .run();
+    if (!wantEmails.has(normalized)) {
+      wantEmails.set(normalized, { email: e.email, label: e.label || null, priority: wantEmails.size });
+    }
   });
+  const haveEmails = db.select().from(contactEmails).where(eq(contactEmails.contactId, contactId)).all();
+  for (const row of haveEmails) {
+    const want = wantEmails.get(row.emailNormalized);
+    if (!want) {
+      db.delete(contactEmails).where(eq(contactEmails.id, row.id)).run();
+    } else if (row.email !== want.email || row.label !== want.label || row.priority !== want.priority) {
+      db.update(contactEmails)
+        .set({ email: want.email, label: want.label, priority: want.priority })
+        .where(eq(contactEmails.id, row.id))
+        .run();
+    }
+  }
+  const keptEmails = new Set(haveEmails.map((r) => r.emailNormalized));
+  for (const [normalized, want] of wantEmails) {
+    if (keptEmails.has(normalized)) continue;
+    db.insert(contactEmails)
+      .values({ contactId, email: want.email, emailNormalized: normalized, label: want.label, priority: want.priority, source: "user", createdAt: now })
+      .run();
+  }
   // A meeting already synced with this address as an unmatched attendee
   // becomes theirs now, not at the next prep sweep (SPEC §9e).
-  relinkAttendeeEmails(seenEmails, contactId, now);
+  relinkAttendeeEmails(new Set(wantEmails.keys()), contactId, now);
 
-  db.delete(contactPhones).where(eq(contactPhones.contactId, contactId)).run();
+  // ---- phones, keyed by E.164 where the number parses, else as typed
   const region = getSetting<string>("phone_default_region") ?? undefined;
-  p.phones.forEach((ph, i) => {
+  const phoneKey = (raw: string, e164: string | null) => e164 ?? `raw:${raw.trim()}`;
+  const wantPhones = new Map<string, { raw: string; e164: string | null; label: string | null; priority: number }>();
+  p.phones.forEach((ph) => {
+    const e164 = toE164(ph.phone, region);
+    const key = phoneKey(ph.phone, e164);
+    if (!wantPhones.has(key)) {
+      wantPhones.set(key, { raw: ph.phone, e164, label: ph.label || null, priority: wantPhones.size });
+    }
+  });
+  const havePhones = db.select().from(contactPhones).where(eq(contactPhones.contactId, contactId)).all();
+  const keptPhones = new Set<string>();
+  for (const row of havePhones) {
+    const key = phoneKey(row.phoneRaw, row.phoneE164);
+    const want = wantPhones.get(key);
+    if (!want || keptPhones.has(key)) {
+      db.delete(contactPhones).where(eq(contactPhones.id, row.id)).run();
+      continue;
+    }
+    keptPhones.add(key);
+    if (row.phoneRaw !== want.raw || row.label !== want.label || row.priority !== want.priority) {
+      db.update(contactPhones)
+        .set({ phoneRaw: want.raw, label: want.label, priority: want.priority })
+        .where(eq(contactPhones.id, row.id))
+        .run();
+    }
+  }
+  for (const [key, want] of wantPhones) {
+    if (keptPhones.has(key)) continue;
     db.insert(contactPhones)
-      .values({
-        contactId,
-        phoneRaw: ph.phone,
-        phoneE164: toE164(ph.phone, region),
-        label: ph.label || null,
-        priority: i,
-        source: "user",
-        createdAt: now,
-      })
+      .values({ contactId, phoneRaw: want.raw, phoneE164: want.e164, label: want.label, priority: want.priority, source: "user", createdAt: now })
       .run();
-  });
+  }
 
-  db.delete(contactSocials)
-    .where(eq(contactSocials.contactId, contactId))
-    .run();
-  const seenUrls = new Set<string>();
+  // ---- links, keyed by address
+  const wantSocials = new Map<string, string>();
   p.socials.forEach((s) => {
-    if (seenUrls.has(s.url)) return;
-    seenUrls.add(s.url);
-    db.insert(contactSocials)
-      .values({
-        contactId,
-        platform: s.platform,
-        url: s.url,
-        handle: null,
-        source: "user",
-        createdAt: now,
-      })
-      .run();
+    if (!wantSocials.has(s.url)) wantSocials.set(s.url, s.platform);
   });
+  const haveSocials = db.select().from(contactSocials).where(eq(contactSocials.contactId, contactId)).all();
+  for (const row of haveSocials) {
+    const platform = wantSocials.get(row.url);
+    if (platform === undefined) {
+      db.delete(contactSocials).where(eq(contactSocials.id, row.id)).run();
+    } else if (row.platform !== platform) {
+      db.update(contactSocials).set({ platform }).where(eq(contactSocials.id, row.id)).run();
+    }
+  }
+  const keptUrls = new Set(haveSocials.map((r) => r.url));
+  for (const [url, platform] of wantSocials) {
+    if (keptUrls.has(url)) continue;
+    db.insert(contactSocials)
+      .values({ contactId, platform, url, handle: null, source: "user", createdAt: now })
+      .run();
+  }
 }
 
 // Stamp provenance only for fields this save actually changed (SPEC §1:
@@ -248,19 +335,48 @@ function writeProvenance(
   }
 }
 
+/**
+ * Tags as the form holds them: memberships that stay are left alone (and
+ * keep the time they were made), ones unticked are removed, new ones
+ * added. A tag deleted in another tab since the form was opened is
+ * ignored rather than failing the whole save.
+ */
 function writeTags(contactId: number, tagIds: number[], now: number) {
-  db.delete(contactTags).where(eq(contactTags.contactId, contactId)).run();
-  for (const tagId of tagIds) {
+  const wanted = new Set(tagIds);
+  const existing = wanted.size
+    ? new Set(db.select({ id: tags.id }).from(tags).where(inArray(tags.id, [...wanted])).all().map((t) => t.id))
+    : new Set<number>();
+  const have = new Set(
+    db.select({ tagId: contactTags.tagId }).from(contactTags).where(eq(contactTags.contactId, contactId)).all().map((r) => r.tagId)
+  );
+  for (const tagId of have) {
+    if (!wanted.has(tagId)) {
+      db.delete(contactTags).where(and(eq(contactTags.contactId, contactId), eq(contactTags.tagId, tagId))).run();
+    }
+  }
+  for (const tagId of wanted) {
+    if (have.has(tagId) || !existing.has(tagId)) continue;
     db.insert(contactTags).values({ contactId, tagId, createdAt: now }).run();
   }
 }
 
+/** Groups, by the same rule as tags. */
 function writeGroups(contactId: number, groupIds: number[], now: number) {
-  db.delete(groupMembers).where(eq(groupMembers.contactId, contactId)).run();
-  for (const groupId of groupIds) {
-    db.insert(groupMembers)
-      .values({ contactId, groupId, createdAt: now })
-      .run();
+  const wanted = new Set(groupIds);
+  const existing = wanted.size
+    ? new Set(db.select({ id: groups.id }).from(groups).where(inArray(groups.id, [...wanted])).all().map((g) => g.id))
+    : new Set<number>();
+  const have = new Set(
+    db.select({ groupId: groupMembers.groupId }).from(groupMembers).where(eq(groupMembers.contactId, contactId)).all().map((r) => r.groupId)
+  );
+  for (const groupId of have) {
+    if (!wanted.has(groupId)) {
+      db.delete(groupMembers).where(and(eq(groupMembers.contactId, contactId), eq(groupMembers.groupId, groupId))).run();
+    }
+  }
+  for (const groupId of wanted) {
+    if (have.has(groupId) || !existing.has(groupId)) continue;
+    db.insert(groupMembers).values({ contactId, groupId, createdAt: now }).run();
   }
 }
 
@@ -517,6 +633,11 @@ export async function deleteContactAction(
     .all()
     .map((m) => m.contactId)
     .filter((id): id is number => id !== null && id !== contactId);
+  // Notes on other people that @-mention this one keep the name as plain
+  // text, and stored meeting attendees stop pointing at the id: it is
+  // about to be free, and the next contact to get it must inherit neither.
+  unlinkMentionsOf("contact", contactId);
+  repointAttendeeContact(contactId, null, Date.now());
   db.delete(contacts).where(eq(contacts.id, contactId)).run();
   // The cascade took this contact's change rows too; their AI verdicts and
   // the profile card must not outlive them (ids get reused).

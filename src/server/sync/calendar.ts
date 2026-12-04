@@ -1,15 +1,9 @@
 import "server-only";
 
-import { and, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, eq, gte, inArray, like, lte } from "drizzle-orm";
 
 import { db } from "@/db/client";
-import {
-  calendarEvents,
-  contactEmails,
-  integrationAccounts,
-  interactions,
-  syncRuns,
-} from "@/db/schema";
+import { calendarEvents, contactEmails, contacts, integrationAccounts, interactions, syncRuns } from "@/db/schema";
 import { recomputeContact } from "@/lib/cadence/recompute";
 import { normalizeEmail } from "@/lib/contacts/normalize";
 import { outboundFetch } from "@/lib/net/fetch";
@@ -206,6 +200,11 @@ function reconcileMeetingInteractions(
     })
     .from(calendarEvents)
     .all();
+  // Only contacts that exist. A stored attendee can outlive its contact
+  // (deleted, or merged away before those paths cleared the link): the
+  // insert below would fail the foreign key and take the whole sync —
+  // and every contact save, which also reconciles — down with it.
+  const living = new Set(db.select({ id: contacts.id }).from(contacts).all().map((c) => c.id));
 
   for (const row of rows) {
     const attendees = parseStoredAttendees(row.attendees);
@@ -213,7 +212,7 @@ function reconcileMeetingInteractions(
       ...new Set(
         attendees
           .map((a) => a.contactId)
-          .filter((id): id is number => typeof id === "number")
+          .filter((id): id is number => typeof id === "number" && living.has(id))
       ),
     ];
     const counts =
@@ -493,6 +492,38 @@ export function relinkAttendeeEmail(
 
 /** One scan for a whole contact's address set (the contact form saves
  * several at once; scanning per address multiplied the work). */
+/**
+ * A contact is going away: stored attendees that point at it are pointed
+ * at the contact it was merged into, or at nobody. Without this the id —
+ * which SQLite hands to the next contact created — would bring that
+ * stranger every meeting the old contact attended.
+ */
+export function repointAttendeeContact(fromId: number, toId: number | null, now: number): number {
+  const rows = db
+    .select({ id: calendarEvents.id, attendees: calendarEvents.attendees })
+    .from(calendarEvents)
+    .where(like(calendarEvents.attendees, `%"contactId":${fromId}%`))
+    .all();
+  let changed = 0;
+  for (const r of rows) {
+    const list = parseStoredAttendees(r.attendees);
+    let hit = false;
+    for (const a of list) {
+      if (a.contactId === fromId) {
+        a.contactId = toId;
+        hit = true;
+      }
+    }
+    if (!hit) continue;
+    db.update(calendarEvents)
+      .set({ attendees: JSON.stringify(list), updatedAt: now })
+      .where(eq(calendarEvents.id, r.id))
+      .run();
+    changed++;
+  }
+  return changed;
+}
+
 export function relinkAttendeeEmails(
   emailsNormalized: Set<string>,
   contactId: number,

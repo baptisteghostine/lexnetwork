@@ -508,6 +508,39 @@ export function mergeContacts(
       }
     }
 
+    // What names the loser outside the foreign keys follows it to the
+    // winner: @-mentions written into note bodies, and the attendee lists
+    // stored on calendar events. Left alone, a note mentioning the loser
+    // could never be saved again, and the loser's id — handed to the next
+    // contact created — would bring that stranger the mentions and the
+    // meetings. (An undo restores the loser; these stay with the winner.)
+    const mention = `mention://contact/${loserId})`;
+    for (const note of db
+      .prepare("SELECT id, body_md FROM notes WHERE body_md LIKE ?")
+      .all(`%${mention}%`) as { id: number; body_md: string }[]) {
+      db.prepare("UPDATE notes SET body_md = ? WHERE id = ?").run(
+        note.body_md.split(mention).join(`mention://contact/${winnerId})`),
+        note.id
+      );
+    }
+    for (const event of db
+      .prepare("SELECT id, attendees FROM calendar_events WHERE attendees LIKE ?")
+      .all(`%"contactId":${loserId}%`) as { id: number; attendees: string | null }[]) {
+      try {
+        const list = JSON.parse(event.attendees ?? "[]") as { contactId?: unknown }[];
+        let hit = false;
+        for (const a of list) {
+          if (a.contactId === loserId) {
+            a.contactId = winnerId;
+            hit = true;
+          }
+        }
+        if (hit) db.prepare("UPDATE calendar_events SET attendees = ? WHERE id = ?").run(JSON.stringify(list), event.id);
+      } catch {
+        // An attendee list that cannot be read names nobody.
+      }
+    }
+
     // The loser goes away; conflicting child rows cascade with it. All of
     // them are in the snapshot for undo.
     db.prepare("DELETE FROM contacts WHERE id = ?").run(loserId);

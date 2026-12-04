@@ -36,6 +36,11 @@ export function LogInteraction({ contactId }: { contactId: number }) {
   const [kind, setKind] = useState<(typeof KINDS)[number]["value"]>("manual");
   const [title, setTitle] = useState("");
   const [when, setWhen] = useState(() => toLocalDatetimeValue(new Date()));
+  // "Now" means when the dialog is opened, not when the page was loaded.
+  const openDialog = (next: boolean) => {
+    if (next) setWhen(toLocalDatetimeValue(new Date()));
+    setOpen(next);
+  };
   // Optional markdown notes — saved as a note dated to the interaction
   // (SPEC §2), with the same toolbar the note editor has.
   const [noteMd, setNoteMd] = useState("");
@@ -44,7 +49,7 @@ export function LogInteraction({ contactId }: { contactId: number }) {
   const [pending, startTransition] = useTransition();
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={openDialog}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           Log interaction

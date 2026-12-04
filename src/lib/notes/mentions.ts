@@ -56,3 +56,22 @@ export function activeTrigger(
   const start = caret - m[3].length - 1;
   return { sigil, query: m[3], start };
 }
+
+function mentionOf(kind: Mention["kind"], id: number): RegExp {
+  return new RegExp(`\\[([^\\]]+)\\]\\(mention://${kind}/${id}\\)`, "g");
+}
+
+/**
+ * A mention of someone who is gone, turned back into the words it showed:
+ * "[@Ana Silva](mention://contact/12)" becomes "@Ana Silva". Ids are
+ * reused, so a mention left pointing at a deleted contact would quietly
+ * become a mention of whoever is given that id next.
+ */
+export function unlinkMention(bodyMd: string, kind: Mention["kind"], id: number): string {
+  return bodyMd.replace(mentionOf(kind, id), "$1");
+}
+
+/** A mention of a contact merged away, pointed at the contact it became. */
+export function repointMention(bodyMd: string, kind: Mention["kind"], fromId: number, toId: number): string {
+  return bodyMd.replace(mentionOf(kind, fromId), `[$1](mention://${kind}/${toId})`);
+}

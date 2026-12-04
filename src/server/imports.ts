@@ -9,7 +9,7 @@ import { syncRuns } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import type { RowPlan, ScalarField } from "@/lib/imports/types";
 import { SCALAR_FIELDS } from "@/lib/imports/types";
-import { applyScalarWrite, upsertProvenance } from "@/server/import-engine";
+import { applyScalarWrite, syncDisplayName, upsertProvenance } from "@/server/import-engine";
 
 const acceptInput = z.object({
   runId: z.number().int(),
@@ -46,6 +46,9 @@ export async function acceptConflictAction(
   db.transaction(() => {
     applyScalarWrite(contactId, field, value, birthday, now);
     upsertProvenance(contactId, field, source, runId, now);
+    // A name accepted from the file is the contact's name everywhere: the
+    // list and search read the derived display name, which this keeps in step.
+    syncDisplayName(contactId);
     // Mark the conflict accepted in the stored report. Two report shapes
     // exist: CSV/vCard runs store a RowPlan[] array; LinkedIn runs store a
     // LinkedInReport object with a flat `conflicts` list.

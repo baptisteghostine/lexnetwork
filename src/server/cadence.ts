@@ -62,8 +62,11 @@ export async function snoozeContactAction(
   const now = Date.now();
   const until =
     typeof preset === "string" ? snoozeUntil(preset, now) : preset.untilMs;
-  if (!Number.isFinite(until) || until <= now) {
+  if (!Number.isInteger(until) || until <= now) {
     return { error: "Snooze must be in the future." };
+  }
+  if (until > now + 20 * 365 * 24 * 60 * 60 * 1000) {
+    return { error: "That is too far away to be a snooze." };
   }
   db.update(contacts)
     .set({ snoozedUntil: until, updatedAt: now })

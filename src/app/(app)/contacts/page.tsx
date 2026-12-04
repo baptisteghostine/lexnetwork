@@ -208,7 +208,7 @@ export default async function ContactsPage({
       {SORTS.map((s) => (
         <Link
           key={s.key}
-          href={`/contacts?sort=${s.key}${typeof params.f === "string" ? `&f=${params.f}` : ""}${activeView ? `&view=${activeView.id}` : ""}`}
+          href={`/contacts?sort=${s.key}${typeof params.f === "string" ? `&f=${params.f}` : ""}${activeView ? `&view=${activeView.id}` : ""}${archivedView ? "&archived=1" : ""}`}
           aria-current={sortParam === s.key ? "true" : undefined}
           className={`whitespace-nowrap rounded px-2 py-1 text-xs ${
             sortParam === s.key
@@ -309,6 +309,9 @@ export default async function ContactsPage({
         <>
           {pager}
           <ContactsList
+            // A new page, sort, filter or view is a new list: ticks made on
+            // the old one must not carry over to people no longer shown.
+            key={[pageNum, sortParam, typeof params.f === "string" ? params.f : "", activeView?.id ?? "", archivedView ? "a" : ""].join("|")}
             archivedView={archivedView}
             allTags={allTags}
             aiEnabled={ai}
