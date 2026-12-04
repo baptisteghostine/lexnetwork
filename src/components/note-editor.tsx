@@ -31,7 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { applyFormat, shortcutFormat, type Format } from "@/lib/notes/format";
+import { applyFormat, bodyVersion, shortcutFormat, type Format } from "@/lib/notes/format";
 import { activeTrigger, mentionMarkdown } from "@/lib/notes/mentions";
 import {
   deleteNoteAction,
@@ -125,7 +125,6 @@ export function NoteEditor({
   countsForTouch,
   attachments,
   createdAt,
-  updatedAt,
   startInEdit,
 }: {
   noteId: number;
@@ -133,8 +132,6 @@ export function NoteEditor({
   countsForTouch: boolean;
   attachments: AttachmentInfo[];
   createdAt: number;
-  /** When the note was last saved, as this page loaded it. */
-  updatedAt?: number;
   startInEdit: boolean;
 }) {
   const fmt = useFormatDate();
@@ -144,9 +141,10 @@ export function NoteEditor({
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "conflict">(
     "saved"
   );
-  // The last save this editor knows of; sent with each save so the
-  // server can tell when another window saved in between.
-  const baseUpdatedAt = useRef(updatedAt);
+  // The text this editor last knew to be saved, as a fingerprint; sent
+  // with each save so the server can tell when another window saved in
+  // between.
+  const baseVersion = useRef(bodyVersion(initialBody));
   const conflicted = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Optimistic — flips immediately, server action confirms via revalidation.
@@ -179,7 +177,7 @@ export function NoteEditor({
         const res = await fetch(`/api/notes/${noteId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ bodyMd: text, baseUpdatedAt: baseUpdatedAt.current }),
+          body: JSON.stringify({ bodyMd: text, baseVersion: baseVersion.current }),
           keepalive,
         });
         if (res.status === 409) {
@@ -188,8 +186,7 @@ export function NoteEditor({
           return;
         }
         if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json().catch(() => null)) as { savedAt?: number } | null;
-        if (typeof data?.savedAt === "number") baseUpdatedAt.current = data.savedAt;
+        baseVersion.current = bodyVersion(text);
         // Only what was just sent is saved. Typing that arrived while the
         // request was in flight is still unsaved — clearing the flag here
         // lost those keystrokes if the tab was closed straight after.

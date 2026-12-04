@@ -794,21 +794,30 @@ describe("P7 / P18 — a note open in two windows", () => {
     };
     const stored = () => one<{ body_md: string; summary_ai: string | null; updated_at: number }>("SELECT body_md, summary_ai, updated_at FROM notes WHERE id = ?", note);
 
-    // Both windows loaded the note at the same moment. The first saves.
-    const first = await put({ bodyMd: "First draft. A paragraph from the laptop.", baseUpdatedAt: loadedAt });
+    const { bodyVersion } = await import("@/lib/notes/format");
+    const loaded = bodyVersion("First draft.");
+
+    // Both windows loaded the same text. The first saves.
+    const laptop = "First draft. A paragraph from the laptop.";
+    const first = await put({ bodyMd: laptop, baseVersion: loaded });
     expect(first.status).toBe(200);
-    expect(stored()).toMatchObject({ body_md: "First draft. A paragraph from the laptop.", summary_ai: null, updated_at: first.json.savedAt });
+    expect(stored()).toMatchObject({ body_md: laptop, summary_ai: null, updated_at: first.json.savedAt });
 
     // The second still thinks the note is as it loaded it. Before: its save replaced the paragraph above.
-    const second = await put({ bodyMd: "First draft. A line from the phone.", baseUpdatedAt: loadedAt });
+    const second = await put({ bodyMd: "First draft. A line from the phone.", baseVersion: loaded });
     expect(second).toMatchObject({ status: 409, json: { error: "conflict" } });
-    expect(stored().body_md).toBe("First draft. A paragraph from the laptop.");
+    expect(stored().body_md).toBe(laptop);
 
-    // The first window carries on saving against its own last save.
-    const again = await put({ bodyMd: "First draft. A paragraph from the laptop. And more.", baseUpdatedAt: first.json.savedAt });
+    // Something else about the note changes — "counts as interaction" is ticked,
+    // a file is attached. That is not somebody else's edit: the first window
+    // carries on saving. (Judged by the note's last-changed time, it was refused.)
+    rawDb.prepare("UPDATE notes SET counts_for_touch = 1, updated_at = updated_at + 5000 WHERE id = ?").run(note);
+    const again = await put({ bodyMd: laptop + " And more.", baseVersion: bodyVersion(laptop) });
     expect(again.status).toBe(200);
     expect(again.json.savedAt).toBeGreaterThan(first.json.savedAt!);
     // Sending exactly what is stored is never a conflict (a flush on closing the tab).
-    expect((await put({ bodyMd: stored().body_md, baseUpdatedAt: loadedAt })).status).toBe(200);
+    expect((await put({ bodyMd: stored().body_md, baseVersion: loaded })).status).toBe(200);
+    expect(bodyVersion("abc")).not.toBe(bodyVersion("abd"));
+    expect(bodyVersion("abc")).toBe(bodyVersion("abc"));
   });
 });

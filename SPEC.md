@@ -1208,9 +1208,13 @@ in the commit that made it.
   clears it from stored calendar attendees. Merging points both at the
   contact that survives. (An undo of the merge does not point them
   back.)
-- **A note saves against the version it started from.** If another
-  window saved the note since, the save is refused (409) and that
-  editor stops saving, leaving its text to be copied. A note's AI
+- **A note saves against the text it started from.** Each save carries
+  a fingerprint of the text the editor last knew to be stored
+  (`bodyVersion`); if the stored text is a different one, another
+  window saved since: the save is refused (409) and that editor stops
+  saving, leaving its text to be copied. (The fingerprint is of the
+  text, not the note's last-changed time, which also moves when "counts
+  as interaction" is ticked or a file is attached.) A note's AI
   summary is dropped when its text changes.
 - Deleting a tag, a group, a custom field or a logged exchange asks
   first, in a dialog that says what goes and what stays.

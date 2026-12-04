@@ -162,3 +162,19 @@ export function noteSnippet(bodyMd: string, max = 160): string {
   const space = cut.lastIndexOf(" ");
   return (space > max / 2 ? cut.slice(0, space) : cut.slice(0, max)).trimEnd() + "…";
 }
+
+/**
+ * A short fingerprint of a note's text, for "is the stored note still the
+ * one I started from?". An editor sends the fingerprint of the text it
+ * last knew to be saved; the server compares it with the stored text's.
+ * (Not the note's updated_at: ticking "counts as interaction" or adding
+ * an attachment changes that without changing a word.)
+ */
+export function bodyVersion(body: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < body.length; i++) {
+    h ^= body.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${body.length}:${h.toString(16)}`;
+}

@@ -200,7 +200,6 @@ export function Timeline({
                   noteId={item.note.id}
                   initialBody={item.note.bodyMd}
                   countsForTouch={item.note.countsForTouch}
-                  updatedAt={item.note.updatedAt}
                   attachments={item.attachments.map((a) => ({
                     id: a.id,
                     filename: a.filename,
@@ -231,7 +230,6 @@ export function Timeline({
                   noteId={item.note.id}
                   initialBody={item.note.bodyMd}
                   countsForTouch={item.note.countsForTouch}
-                  updatedAt={item.note.updatedAt}
                   attachments={item.attachments.map((a) => ({
                     id: a.id,
                     filename: a.filename,

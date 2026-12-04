@@ -11,12 +11,14 @@ import {
   syncNoteMentions,
 } from "@/server/note-sync";
 import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
+import { bodyVersion } from "@/lib/notes/format";
 
 const saveInput = z.object({
   bodyMd: z.string().max(200_000),
-  // The note's last-saved time as the editor knows it. When the stored
-  // note is newer, someone else — another tab, the phone — saved since.
-  baseUpdatedAt: z.number().int().optional(),
+  // The fingerprint (`bodyVersion`) of the text the editor last knew to
+  // be saved. When the stored text is a different one, someone else —
+  // another tab, the phone — saved since.
+  baseVersion: z.string().max(40).optional(),
 });
 
 // Autosave endpoint — called from the editor's debounce and (with
@@ -51,8 +53,8 @@ export async function PUT(
   // Two windows on the same note used to overwrite each other in turn,
   // each autosave silently undoing the other's paragraph. The second one
   // to save is now told, and its text is left in its box.
-  if (parsed.data.baseUpdatedAt !== undefined && note.updatedAt > parsed.data.baseUpdatedAt && bodyMd !== note.bodyMd) {
-    return NextResponse.json({ error: "conflict", updatedAt: note.updatedAt }, { status: 409 });
+  if (parsed.data.baseVersion !== undefined && bodyVersion(note.bodyMd) !== parsed.data.baseVersion && bodyMd !== note.bodyMd) {
+    return NextResponse.json({ error: "conflict" }, { status: 409 });
   }
   // Always later than what it replaces, even within one millisecond.
   const savedAt = Math.max(Date.now(), note.updatedAt + 1);
