@@ -4,6 +4,7 @@ import { useActionState, useState, useTransition } from "react";
 import { Tags, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -115,15 +116,16 @@ function TagItem({ tag }: { tag: TagRow }) {
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
             Edit
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            disabled={pending}
-            onClick={() => startTransition(() => deleteTagAction(tag.id))}
+          <ConfirmDelete
+            title={`Delete the tag “${tag.name}”?`}
+            description="It comes off everyone who has it, and saved views that used it will say so. The people themselves are not touched. This cannot be undone."
+            confirmLabel="Delete tag"
+            onConfirm={() => deleteTagAction(tag.id)}
           >
-            <Trash2 className="text-destructive" />
-          </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" disabled={pending} aria-label={`Delete tag ${tag.name}`}>
+              <Trash2 className="text-destructive" />
+            </Button>
+          </ConfirmDelete>
         </div>
       </li>
     );

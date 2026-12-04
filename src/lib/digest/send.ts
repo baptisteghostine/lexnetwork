@@ -1,6 +1,7 @@
 import nodemailer from "nodemailer";
 
 import { getSetting } from "@/lib/settings";
+import { openValue } from "@/lib/secret-settings";
 
 // Dependency justification (PLAN Phase 5): SMTP client — stdlib has none.
 
@@ -15,14 +16,15 @@ export type SmtpSettings = {
 };
 
 export function getSmtpSettings(): SmtpSettings | null {
-  const s = getSetting<Partial<SmtpSettings>>("smtp");
+  // The password is stored sealed (lib/secret-settings); an older save holds it as typed.
+  const s = getSetting<Partial<Omit<SmtpSettings, "pass">> & { pass?: unknown }>("smtp");
   if (!s?.host || !s.from || !s.to) return null;
   return {
     host: s.host,
     port: s.port ?? 587,
     secure: s.secure ?? false,
     user: s.user ?? "",
-    pass: s.pass ?? "",
+    pass: openValue(s.pass) ?? "",
     from: s.from,
     to: s.to,
   };

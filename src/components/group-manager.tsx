@@ -3,6 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 import { FolderTree, Trash2 } from "lucide-react";
 
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -119,15 +120,16 @@ function GroupItem({ group, depth }: { group: GroupRow; depth: number }) {
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
             Edit
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            disabled={pending}
-            onClick={() => startTransition(() => deleteGroupAction(group.id))}
+          <ConfirmDelete
+            title={`Delete the group “${group.name}”?`}
+            description="Its members stay in Rolo; they just stop being in this group. Groups inside it move up a level. This cannot be undone."
+            confirmLabel="Delete group"
+            onConfirm={() => deleteGroupAction(group.id)}
           >
-            <Trash2 className="text-destructive" />
-          </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" disabled={pending} aria-label={`Delete group ${group.name}`}>
+              <Trash2 className="text-destructive" />
+            </Button>
+          </ConfirmDelete>
         </div>
       </li>
     );

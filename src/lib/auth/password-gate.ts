@@ -9,7 +9,7 @@ import {
   recordFailure,
   type LoginThrottleState,
 } from "./login-throttle";
-import { verifyPassword } from "./password";
+import { hashPassword, needsRehash, verifyPassword } from "./password";
 
 // The one place a typed password is checked (SPEC Decisions §6, §14).
 // Two doors use it — the login form and the connector's consent screen —
@@ -100,5 +100,8 @@ export function attemptPassword(password: string, now = Date.now()): PasswordAtt
     };
   }
   if (throttle.failures > 0) setLoginThrottle(NO_FAILURES);
+  // The right password, and a hash made at an older, lower cost: store
+  // it again at today's. Same password, so no session is ended.
+  if (needsRehash(hash)) setSetting(PASSWORD_HASH_KEY, hashPassword(password));
   return { ok: true };
 }

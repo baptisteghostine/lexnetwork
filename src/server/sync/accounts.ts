@@ -8,6 +8,7 @@ import { outboundFetch } from "@/lib/net/fetch";
 import { getSessionSecret } from "@/lib/auth/secret";
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { getSetting } from "@/lib/settings";
+import { getSecretSetting } from "@/lib/secret-settings";
 import { refreshGoogleToken } from "@/lib/sync/google-auth";
 
 // Account-row plumbing shared by the sync engines and the OAuth callback
@@ -106,7 +107,7 @@ export function googleClientCreds(): {
   clientSecret: string;
 } | null {
   const clientId = getSetting<string>("google.client_id");
-  const clientSecret = getSetting<string>("google.client_secret");
+  const clientSecret = getSecretSetting("google.client_secret");
   if (!clientId || !clientSecret) return null;
   return { clientId, clientSecret };
 }
@@ -116,7 +117,7 @@ export function linkedinClientCreds(): {
   clientSecret: string;
 } | null {
   const clientId = getSetting<string>("linkedin.client_id");
-  const clientSecret = getSetting<string>("linkedin.client_secret");
+  const clientSecret = getSecretSetting("linkedin.client_secret");
   if (!clientId || !clientSecret) return null;
   return { clientId, clientSecret };
 }

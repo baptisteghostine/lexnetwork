@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { AiNoteSummary } from "@/components/ai-note-summary";
 import { NoteEditor } from "@/components/note-editor";
 import { bodyFromMeta } from "@/lib/imports/linkedin";
@@ -127,7 +128,6 @@ export function Timeline({
   /** Notes written by the agent — notes carry no source column of their own. */
   agentNoteIds?: number[];
 }) {
-  const [pending, startTransition] = useTransition();
   const [filter, setFilter] = useState<FilterKey>("all");
   const byAgent = new Set(agentNoteIds);
   if (items.length === 0) {
@@ -300,18 +300,19 @@ export function Timeline({
             <span className="flex-1" />
             <When at={item.at} />
             {(item.interaction.source === "user" || item.interaction.source === "agent") && (
-              <button
-                aria-label="Delete interaction"
-                className="text-muted-foreground transition-opacity hover:text-destructive md:opacity-0 md:group-hover:opacity-100"
-                disabled={pending}
-                onClick={() =>
-                  startTransition(() =>
-                    deleteInteractionAction(item.interaction.id)
-                  )
-                }
+              <ConfirmDelete
+                title="Remove this from the timeline?"
+                description="It will no longer count as having been in touch, so when they are next due may change. This cannot be undone."
+                confirmLabel="Remove"
+                onConfirm={() => deleteInteractionAction(item.interaction.id)}
               >
-                <Trash2 className="size-3.5" />
-              </button>
+                <button
+                  aria-label="Delete interaction"
+                  className="text-muted-foreground transition-opacity hover:text-destructive md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </ConfirmDelete>
             )}
           </li>
         )

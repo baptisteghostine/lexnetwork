@@ -12,6 +12,7 @@ import { clampHideBelow } from "@/lib/ai/triage";
 import { clampLeadMinutes } from "@/lib/prep/build";
 import { clampResurfacePerDay } from "@/lib/resurface/score";
 import { getSetting, setSetting } from "@/lib/settings";
+import { openValue, sealValue } from "@/lib/secret-settings";
 import { fallbackTimezone } from "@/lib/time";
 
 // The keys the app reads today (cadence engine, import engine, contact
@@ -87,7 +88,7 @@ export async function readAppSettings(): Promise<AppSettings> {
     // Never sent to the browser: the form shows whether one is saved, and
     // an empty field on save means "keep it".
     smtpPass: "",
-    smtpPassSet: Boolean(smtp.pass),
+    smtpPassSet: openValue(smtp.pass) !== null,
     smtpFrom: smtp.from ?? "",
     smtpTo: smtp.to ?? "",
   };
@@ -236,7 +237,8 @@ export async function updateNotificationsAction(
     secure: s.smtpSecure,
     user: s.smtpUser,
     // An empty field keeps the stored password; the form never holds it.
-    pass: s.smtpPass || (getSetting<{ pass?: string }>("smtp")?.pass ?? ""),
+    // Stored sealed, never as typed.
+    pass: s.smtpPass ? sealValue(s.smtpPass) : (getSetting<{ pass?: unknown }>("smtp")?.pass ?? ""),
     from: s.smtpFrom,
     to: s.smtpTo,
   });

@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -99,19 +100,23 @@ export function CustomFieldsManager({ fields }: { fields: CustomFieldDef[] }) {
                 {f.options.length ? ` · ${f.options.join(", ")}` : ""}
               </span>
               <span className="flex-1" />
-              <button
-                aria-label={`Delete field ${f.name}`}
-                className="text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
-                disabled={pending}
-                onClick={() =>
-                  startTransition(async () => {
-                    await deleteCustomFieldAction(f.id);
-                    router.refresh();
-                  })
-                }
+              <ConfirmDelete
+                title={`Delete the field “${f.name}”?`}
+                description="Whatever is written in this field goes with it, for every contact. This cannot be undone."
+                confirmLabel="Delete field"
+                onConfirm={async () => {
+                  await deleteCustomFieldAction(f.id);
+                  router.refresh();
+                }}
               >
-                <Trash2 className="size-3.5" />
-              </button>
+                <button
+                  aria-label={`Delete field ${f.name}`}
+                  className="text-muted-foreground transition-opacity hover:text-destructive md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                  disabled={pending}
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </ConfirmDelete>
             </li>
           ))}
         </ul>

@@ -723,3 +723,57 @@ describe("T16 — a saved view and a deleted tag", () => {
     expect(stored.clauses).toEqual([{ dim: "tag", ids: [-investor, keep] }, { dim: "group", ids: [-circle] }, { dim: "starred", value: true }]);
   });
 });
+
+describe("Y17 — keys kept in settings", () => {
+  it("are sealed in the database, opened only in memory, and an older plain value is sealed when next read", async () => {
+    const secrets = await import("@/lib/secret-settings");
+    const accounts = await import("@/server/sync/accounts");
+    const stored = (key: string) => one<{ value: string } | undefined>("SELECT value FROM settings WHERE key = ?", key)?.value ?? "";
+
+    secrets.setSecretSetting("google.client_secret", "GOCSPX-very-secret");
+    expect(stored("google.client_secret")).not.toContain("GOCSPX");
+    setting("google.client_id", "client-id");
+    expect(accounts.googleClientCreds()).toEqual({ clientId: "client-id", clientSecret: "GOCSPX-very-secret" });
+
+    // Saved by an earlier version, as typed:
+    setting("linkedin.client_secret", "old-plain-secret");
+    setting("linkedin.client_id", "li");
+    expect(accounts.linkedinClientCreds()).toEqual({ clientId: "li", clientSecret: "old-plain-secret" });
+    expect(stored("linkedin.client_secret")).not.toContain("old-plain-secret");
+    expect(accounts.linkedinClientCreds()?.clientSecret).toBe("old-plain-secret");
+
+    // The mail password, inside the smtp setting.
+    const send = await import("@/lib/digest/send");
+    setting("smtp", { host: "smtp.example.com", port: 587, secure: false, user: "u", pass: secrets.sealValue("mail-pass-123"), from: "a@example.com", to: "b@example.com" });
+    expect(stored("smtp")).not.toContain("mail-pass-123");
+    expect(send.getSmtpSettings()?.pass).toBe("mail-pass-123");
+    setting("smtp", { host: "smtp.example.com", from: "a@example.com", to: "b@example.com", pass: "typed-before" });
+    expect(send.getSmtpSettings()?.pass).toBe("typed-before");
+    // Removing one removes it.
+    secrets.setSecretSetting("google.client_secret", null);
+    expect(accounts.googleClientCreds()).toBeNull();
+  });
+});
+
+describe("S14 — signing in with a password hashed at the old cost", () => {
+  it("works, replaces the hash with one at today's cost, and ends no session", async () => {
+    const { scryptSync } = await import("node:crypto");
+    const gate = await import("@/lib/auth/password-gate");
+    const password = await import("@/lib/auth/password");
+    const salt = Buffer.from("0123456789abcdef");
+    const old = ["scrypt", salt.toString("base64"), scryptSync("hunter2-hunter2", salt, 32).toString("base64")].join("$");
+    setting("auth.password_hash", old);
+    const generation = gate.getSessionGeneration();
+
+    expect(gate.attemptPassword("wrong-password")).toMatchObject({ ok: false, reason: "wrong" });
+    expect(one<{ value: string }>("SELECT value FROM settings WHERE key = 'auth.password_hash'").value).toBe(JSON.stringify(old));
+
+    expect(gate.attemptPassword("hunter2-hunter2")).toEqual({ ok: true });
+    const now = JSON.parse(one<{ value: string }>("SELECT value FROM settings WHERE key = 'auth.password_hash'").value) as string;
+    expect(now).not.toBe(old);
+    expect(password.needsRehash(now)).toBe(false);
+    expect(password.verifyPassword("hunter2-hunter2", now)).toBe(true);
+    expect(gate.getSessionGeneration()).toBe(generation); // nobody was signed out
+    expect(gate.attemptPassword("hunter2-hunter2")).toEqual({ ok: true });
+  });
+});

@@ -16,6 +16,7 @@ import {
 } from "@/server/sync/linkedin-enrich";
 import { geocodeEnabled, geocodeProgress } from "@/server/sync/geocode";
 import { getSetting, setSetting } from "@/lib/settings";
+import { getSecretSetting, setSecretSetting } from "@/lib/secret-settings";
 import { ensureSyncJobs } from "@/jobs/scheduler";
 import {
   disconnectAccount,
@@ -70,9 +71,9 @@ function statusFor(provider: "google" | "linkedin"): IntegrationStatus {
   const credsConfigured =
     provider === "google"
       ? !!getSetting<string>("google.client_id") &&
-        !!getSetting<string>("google.client_secret")
+        getSecretSetting("google.client_secret") !== null
       : !!getSetting<string>("linkedin.client_id") &&
-        !!getSetting<string>("linkedin.client_secret");
+        getSecretSetting("linkedin.client_secret") !== null;
   let linkedinDomains: string[] = [];
   try {
     const parsed = JSON.parse(account?.linkedinDomains ?? "[]") as unknown;
@@ -245,7 +246,7 @@ export async function saveIntegrationCredsAction(input: {
   // An empty secret field on save means "keep the stored one" so the
   // secret never has to round-trip to the browser.
   if (parsed.data.clientSecret) {
-    setSetting(`${parsed.data.provider}.client_secret`, parsed.data.clientSecret);
+    setSecretSetting(`${parsed.data.provider}.client_secret`, parsed.data.clientSecret);
   }
   revalidatePath("/settings");
   return {};
