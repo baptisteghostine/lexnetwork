@@ -16,7 +16,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Markdown } from "@/components/markdown";
 import { FormatToolbar, formatTextarea } from "@/components/note-editor";
+import { useTimezone } from "@/components/timezone-context";
 import { shortcutFormat } from "@/lib/notes/format";
+import { fromWallClock, wallClock } from "@/lib/time";
 import { logInteractionAction } from "@/server/notes";
 
 const KINDS = [
@@ -26,19 +28,30 @@ const KINDS = [
   { value: "email", label: "Email" },
 ] as const;
 
-function toLocalDatetimeValue(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+// The date and time in this dialog are the owner's clock (the timezone
+// in Settings) — the one the timeline shows them in. Read on the device's
+// clock, "yesterday 18:00" typed while travelling landed hours away from
+// where the timeline then showed it.
+function datetimeValue(timezone: string, ms: number): string {
+  const { date, time } = wallClock(timezone, ms);
+  return `${date}T${time}`;
 }
 
 export function LogInteraction({ contactId }: { contactId: number }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<(typeof KINDS)[number]["value"]>("manual");
   const [title, setTitle] = useState("");
-  const [when, setWhen] = useState(() => toLocalDatetimeValue(new Date()));
+  const timezone = useTimezone();
+  const [when, setWhen] = useState(() => datetimeValue(timezone, Date.now()));
+  // The latest moment that can be picked: when the dialog was opened.
+  const [latest, setLatest] = useState(when);
   // "Now" means when the dialog is opened, not when the page was loaded.
   const openDialog = (next: boolean) => {
-    if (next) setWhen(toLocalDatetimeValue(new Date()));
+    if (next) {
+      const nowValue = datetimeValue(timezone, Date.now());
+      setWhen(nowValue);
+      setLatest(nowValue);
+    }
     setOpen(next);
   };
   // Optional markdown notes — saved as a note dated to the interaction
@@ -119,7 +132,7 @@ export function LogInteraction({ contactId }: { contactId: number }) {
             <Input
               type="datetime-local"
               value={when}
-              max={toLocalDatetimeValue(new Date())}
+              max={latest}
               onChange={(e) => setWhen(e.target.value)}
             />
           </div>
@@ -130,7 +143,8 @@ export function LogInteraction({ contactId }: { contactId: number }) {
             disabled={pending}
             onClick={() =>
               startTransition(async () => {
-                const occurredAt = new Date(when).getTime();
+                const [day, clock] = when.split("T");
+                const occurredAt = fromWallClock(timezone, day ?? "", (clock ?? "").slice(0, 5));
                 if (!Number.isFinite(occurredAt)) {
                   setError("Pick a valid date.");
                   return;
@@ -146,7 +160,7 @@ export function LogInteraction({ contactId }: { contactId: number }) {
                   setOpen(false);
                   setTitle("");
                   setNoteMd("");
-                  setWhen(toLocalDatetimeValue(new Date()));
+                  setWhen(datetimeValue(timezone, Date.now()));
                 }
               })
             }

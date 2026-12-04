@@ -4,7 +4,9 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { contacts, reminders } from "@/db/schema";
-import { sanitizeRrule } from "@/lib/reminders/engine";
+import { nextOccurrence, sanitizeRrule } from "@/lib/reminders/engine";
+import { getSetting } from "@/lib/settings";
+import { fallbackTimezone } from "@/lib/time";
 import { materializeNext, startOfOwnerDay } from "@/lib/reminders/fire";
 
 // Creating and completing a reminder, without a session (SPEC §14,
@@ -32,6 +34,19 @@ export type CreateReminderResult =
 
 export const RRULE_ERROR =
   "Recurrence must use FREQ daily/weekly/monthly/yearly with INTERVAL, BYDAY, BYMONTHDAY, UNTIL, or COUNT.";
+export const RRULE_NEVER_ERROR =
+  "That rule never comes round again from the date given: its end date has already passed, or it names a day that does not exist. Change the rule, or choose One-off.";
+
+/**
+ * Does the rule have an occurrence still to come, counted the way the
+ * first one is created? A rule that has none (UNTIL in the past, COUNT
+ * used up before today) was saved, reported as created, and completed
+ * itself on the spot — it simply vanished.
+ */
+export function ruleStillOccurs(rrule: string, dueAt: number, now = Date.now()): boolean {
+  const tz = getSetting<string>("timezone") ?? fallbackTimezone();
+  return nextOccurrence(rrule, dueAt, Math.max(dueAt, startOfOwnerDay(now)) - 1, tz) !== null;
+}
 
 export function createReminder(input: CreateReminderInput): CreateReminderResult {
   const title = input.title.trim();
@@ -47,6 +62,7 @@ export function createReminder(input: CreateReminderInput): CreateReminderResult
   if (input.rrule?.trim()) {
     rrule = sanitizeRrule(input.rrule.trim());
     if (rrule === null) return { ok: false, error: RRULE_ERROR };
+    if (!ruleStillOccurs(rrule, input.dueAt)) return { ok: false, error: RRULE_NEVER_ERROR };
   }
   const contactId = input.contactId ?? null;
   if (

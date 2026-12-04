@@ -15,7 +15,11 @@ import {
   REMINDER_BODY_MAX,
   REMINDER_TITLE_MAX,
   RRULE_ERROR,
+  RRULE_NEVER_ERROR,
+  ruleStillOccurs,
 } from "@/server/reminder-core";
+import { ownerTimezone } from "@/lib/settings";
+import { fromWallClock, startOfDayIn } from "@/lib/time";
 
 function revalidateReminderViews(contactId?: number | null) {
   revalidatePath("/reminders");
@@ -35,10 +39,30 @@ const sane = (ms: number, now = Date.now()) =>
 const createInput = z.object({
   title: z.string().trim().min(1).max(REMINDER_TITLE_MAX),
   body: z.string().trim().max(REMINDER_BODY_MAX).optional().default(""),
-  dueAt: z.number().int().refine((ms) => sane(ms), "That date is too far away to be a reminder."),
+  // Either the instant, or — what the form sends — the date and time as
+  // typed, to be read on the owner's clock (see `dueInstant`).
+  dueAt: z.number().int().optional(),
+  dueDate: z.string().trim().max(10).optional(),
+  dueTime: z.string().trim().max(5).optional(),
   rrule: z.string().trim().max(200).optional().default(""),
   contactId: z.number().int().positive().nullable().optional().default(null),
 });
+
+/** With no time given, a reminder is for the morning. */
+const DEFAULT_TIME = "09:00";
+
+/**
+ * When the reminder is due. A date and time typed into the form are the
+ * owner's wall clock — the timezone in Settings, the same one the lists
+ * and the repeat rules use — not the clock of whatever device or server
+ * happened to read them.
+ */
+function dueInstant(p: { dueAt?: number; dueDate?: string; dueTime?: string }): number | null {
+  const ms = p.dueDate ? fromWallClock(ownerTimezone(), p.dueDate, p.dueTime || DEFAULT_TIME) : p.dueAt;
+  return ms !== undefined && sane(ms) ? ms : null;
+}
+
+const DUE_ERROR = "Choose a date for the reminder (one within the next twenty years).";
 
 export type ReminderFormState = { error?: string; created?: boolean };
 
@@ -63,7 +87,9 @@ export async function createReminderAction(
     const first = parsed.error.issues[0];
     return { error: `${first.path.join(".")}: ${first.message}` };
   }
-  const res = createReminder(parsed.data);
+  const dueAt = dueInstant(parsed.data);
+  if (dueAt === null) return { error: DUE_ERROR };
+  const res = createReminder({ ...parsed.data, dueAt });
   if (!res.ok) return { error: res.error };
   revalidateReminderViews(res.contactId);
   return { created: true };
@@ -76,13 +102,25 @@ export async function completeReminderAction(id: number): Promise<void> {
   revalidateReminderViews(res.contactId);
 }
 
+/**
+ * Put a reminder off: to a moment, or by a number of days — then to the
+ * start of that day where the owner is, so it is on Today and in that
+ * morning's email from the first minute, not from the hour it happened
+ * to be snoozed at.
+ */
 export async function snoozeReminderAction(
   id: number,
-  untilMs: number
+  until: number | { days: number }
 ): Promise<void> {
   await requireAuth();
   const r = db.select().from(reminders).where(eq(reminders.id, id)).get();
   if (!r || r.completedAt !== null) return;
+  let untilMs: number;
+  if (typeof until === "number") untilMs = until;
+  else {
+    if (!Number.isInteger(until?.days) || until.days < 1 || until.days > 366) return;
+    untilMs = startOfDayIn(ownerTimezone(), Date.now(), { days: until.days });
+  }
   if (!sane(untilMs) || untilMs <= Date.now()) return;
   db.update(reminders)
     .set({
@@ -127,7 +165,9 @@ export async function updateReminderAction(
     const first = parsed.error.issues[0];
     return { error: `${first.path.join(".")}: ${first.message}` };
   }
-  const p = parsed.data;
+  const due = dueInstant(parsed.data);
+  if (due === null) return { error: DUE_ERROR };
+  const p = { ...parsed.data, dueAt: due };
 
   // Only the defining row of a series carries a rule; an occurrence keeps
   // pointing at its series and is never turned into a rule of its own.
@@ -135,6 +175,7 @@ export async function updateReminderAction(
   if (r.seriesId === null && p.rrule) {
     rrule = sanitizeRrule(p.rrule);
     if (rrule === null) return { error: RRULE_ERROR };
+    if (!ruleStillOccurs(rrule, sameMinute(p.dueAt, r.dueAt) ? r.dueAt : p.dueAt)) return { error: RRULE_NEVER_ERROR };
   }
 
   // Attached to someone deleted in another tab since the form opened:

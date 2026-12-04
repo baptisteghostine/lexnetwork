@@ -176,7 +176,7 @@ export function RemindersList({
                         key={days}
                         onSelect={() =>
                           run(() =>
-                            snoozeReminderAction(r.id, Date.now() + days * DAY_MS)
+                            snoozeReminderAction(r.id, { days })
                           )
                         }
                       >

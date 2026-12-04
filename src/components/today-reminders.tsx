@@ -20,6 +20,7 @@ import {
   snoozeReminderAction,
 } from "@/server/reminders";
 import { cn } from "@/lib/utils";
+import { useFormatDate } from "@/components/timezone-context";
 
 export function TodayReminders({
   items,
@@ -29,6 +30,7 @@ export function TodayReminders({
   now: number;
 }) {
   const router = useRouter();
+  const fmt = useFormatDate();
   const [pending, startTransition] = useTransition();
   const run = (fn: () => Promise<unknown>) =>
     startTransition(async () => {
@@ -77,7 +79,11 @@ export function TodayReminders({
                     : "text-muted-foreground"
                 )}
               >
-                {overdueDays > 0 ? `${overdueDays}d overdue` : "today"}
+                {overdueDays > 0
+                  ? `${overdueDays}d overdue`
+                  : r.dueAt > now
+                    ? `today · ${fmt(r.dueAt, { hour: "numeric", minute: "2-digit" })}`
+                    : "today"}
               </span>
               <Button
                 variant="ghost"
@@ -112,7 +118,7 @@ export function TodayReminders({
                       key={days}
                       onSelect={() =>
                         run(() =>
-                          snoozeReminderAction(r.id, Date.now() + days * DAY_MS)
+                          snoozeReminderAction(r.id, { days })
                         )
                       }
                     >

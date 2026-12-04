@@ -61,7 +61,7 @@ export async function snoozeContactAction(
   await requireAuth();
   const now = Date.now();
   const until =
-    typeof preset === "string" ? snoozeUntil(preset, now) : preset.untilMs;
+    typeof preset === "string" ? snoozeUntil(preset, now, ownerTimezone()) : preset.untilMs;
   if (!Number.isInteger(until) || until <= now) {
     return { error: "Snooze must be in the future." };
   }

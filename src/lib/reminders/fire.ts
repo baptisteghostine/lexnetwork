@@ -49,18 +49,18 @@ export function materializeNext(definerId: number, afterMs: number): void {
     .get();
   if (!definer?.rrule || definer.completedAt) return;
 
-  const live = db
-    .select({ id: reminders.id })
+  // The series already has its next occurrence when one is waiting for
+  // its own time: not done, not fired, not snoozed. A snoozed one is an
+  // occurrence that came due and was put off (snoozing clears its fired
+  // mark so it fires again) — counting it as "the next one" made the
+  // series skip: the real next occurrence fired, found the snoozed one
+  // still open, and created nothing after itself.
+  const open = db
+    .select({ dueAt: reminders.dueAt, firedAt: reminders.firedAt, snoozedUntil: reminders.snoozedUntil })
     .from(reminders)
-    .where(
-      and(
-        eq(reminders.seriesId, definerId),
-        isNull(reminders.completedAt),
-        isNull(reminders.firedAt)
-      )
-    )
-    .get();
-  if (live) return;
+    .where(and(eq(reminders.seriesId, definerId), isNull(reminders.completedAt)))
+    .all();
+  if (open.some((o) => o.firedAt === null && o.snoozedUntil === null)) return;
 
   const now = Date.now();
   // Recurrence is wall-clock math in the owner's timezone (SPEC §4) — a
@@ -74,6 +74,8 @@ export function materializeNext(definerId: number, afterMs: number): void {
       .run();
     return;
   }
+  // That very occurrence is already there, put off: not twice.
+  if (open.some((o) => o.dueAt === nextAt)) return;
   db.insert(reminders)
     .values({
       contactId: definer.contactId,

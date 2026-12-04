@@ -539,3 +539,163 @@ describe("I17 — an export can be put back", () => {
     expect(one<{ value: string }>("SELECT value FROM settings WHERE key = 'auth.password_hash'").value).toContain("the-new-instance");
   });
 });
+
+// ---------- reminders, again ----------
+
+describe("T2 / T4 — a reminder's date and time are the owner's, and today's reminders are on Today all day", () => {
+  it("what is typed in the form is read on the owner's clock, wherever the browser or the server is", async () => {
+    const actions = await import("@/server/reminders");
+    setting("timezone", "America/New_York");
+    const day = new Date(Date.now() + 3 * DAY).toISOString().slice(0, 10);
+    expect(await actions.createReminderAction({}, form({ title: "Call Ana", dueDate: day, dueTime: "14:30", rrule: "", contactId: null }))).toEqual({ created: true });
+    expect(await actions.createReminderAction({}, form({ title: "No time given", dueDate: day, dueTime: "", rrule: "", contactId: null }))).toEqual({ created: true });
+    const time = await import("@/lib/time");
+    const due = rows<{ title: string; due_at: number }>("SELECT title, due_at FROM reminders ORDER BY id");
+    expect(due.map((r) => [r.title, time.wallClock("America/New_York", r.due_at)])).toEqual([
+      ["Call Ana", { date: day, time: "14:30" }],
+      ["No time given", { date: day, time: "09:00" }],
+    ]);
+    // Nonsense is refused in words, not stored.
+    expect(await actions.createReminderAction({}, form({ title: "x", dueDate: "2026-02-31", dueTime: "09:00", rrule: "", contactId: null }))).toEqual({
+      error: "Choose a date for the reminder (one within the next twenty years).",
+    });
+  });
+
+  it("T4: a reminder for later today is on Today (and so in this morning's email) from the start of the day; tomorrow's is not", async () => {
+    const today = await import("@/server/today-data");
+    const time = await import("@/lib/time");
+    // 07:30 in London on a fixed day: before the morning email, before 09:00.
+    const now = time.fromWallClock("Europe/London", "2026-06-10", "07:30");
+    const at = (date: string, clock: string) => time.fromWallClock("Europe/London", date, clock);
+    const add = (title: string, due: number, extra: Record<string, unknown> = {}) =>
+      ins("reminders", { title, due_at: due, created_at: now - DAY, updated_at: now - DAY, ...extra });
+    add("Yesterday's", at("2026-06-09", "09:00"));
+    add("This morning, no time given", at("2026-06-10", "09:00"));
+    add("This evening", at("2026-06-10", "21:15"));
+    add("Tomorrow", at("2026-06-11", "00:00"));
+    add("Put off until tonight", at("2026-06-08", "09:00"), { snoozed_until: at("2026-06-10", "20:00") });
+    add("Put off until an hour ago", at("2026-06-08", "09:00"), { snoozed_until: at("2026-06-10", "06:30") });
+    expect(today.getTodayData(now).reminders.map((r) => r.title)).toEqual([
+      "Put off until an hour ago",
+      "Yesterday's",
+      "This morning, no time given",
+      "This evening",
+    ]);
+  });
+});
+
+describe("T7 — monthly from the end of a month, yearly from 29 February", () => {
+  it("falls on the month's last day when the month is shorter, instead of skipping it", async () => {
+    const { nextOccurrence } = await import("@/lib/reminders/engine");
+    const day = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString().slice(0, 16));
+    const walk = (rule: string, start: number, n: number) => {
+      const out: (string | null)[] = [];
+      let after = start - 1;
+      for (let i = 0; i < n; i++) {
+        const next = nextOccurrence(rule, start, after);
+        out.push(day(next));
+        if (next === null) break;
+        after = next;
+      }
+      return out;
+    };
+    // Before: 31 Jan, 31 Mar, 31 May … — February, April, June never came.
+    expect(walk("FREQ=MONTHLY", Date.UTC(2027, 0, 31, 9), 5)).toEqual([
+      "2027-01-31T09:00", "2027-02-28T09:00", "2027-03-31T09:00", "2027-04-30T09:00", "2027-05-31T09:00",
+    ]);
+    expect(walk("FREQ=MONTHLY", Date.UTC(2027, 0, 30, 9), 3)).toEqual(["2027-01-30T09:00", "2027-02-28T09:00", "2027-03-30T09:00"]);
+    expect(walk("FREQ=MONTHLY;INTERVAL=2", Date.UTC(2027, 11, 31, 9), 3)).toEqual(["2027-12-31T09:00", "2028-02-29T09:00", "2028-04-30T09:00"]);
+    // Before: once every four years.
+    expect(walk("FREQ=YEARLY", Date.UTC(2028, 1, 29, 9), 3)).toEqual(["2028-02-29T09:00", "2029-02-28T09:00", "2030-02-28T09:00"]);
+    // An ordinary day, and a rule that names its own day, are untouched.
+    expect(walk("FREQ=MONTHLY", Date.UTC(2027, 0, 15, 9), 3)).toEqual(["2027-01-15T09:00", "2027-02-15T09:00", "2027-03-15T09:00"]);
+    expect(walk("FREQ=MONTHLY;BYMONTHDAY=31", Date.UTC(2027, 0, 31, 9), 3)).toEqual(["2027-01-31T09:00", "2027-03-31T09:00", "2027-05-31T09:00"]);
+    expect(walk("FREQ=YEARLY", Date.UTC(2027, 2, 31, 9), 2)).toEqual(["2027-03-31T09:00", "2028-03-31T09:00"]);
+  });
+});
+
+describe("T8 — putting off one occurrence of a repeating reminder", () => {
+  it("does not make the series skip the next one, or create one twice", async () => {
+    const fire = await import("@/lib/reminders/fire");
+    const actions = await import("@/server/reminders");
+    setting("timezone", "UTC");
+    const now = Date.now();
+    const dayStart = fire.startOfOwnerDay(now);
+    const rule = ins("reminders", { title: "Stand-up notes", due_at: dayStart - 2 * DAY, rrule: "FREQ=DAILY", created_at: 1, updated_at: 1 });
+    const first = ins("reminders", { title: "Stand-up notes", due_at: dayStart - 2 * DAY, series_id: rule, created_at: 1, updated_at: 1 });
+    const series = () => rows<{ id: number; due_at: number; fired_at: number | null; snoozed_until: number | null }>(
+      "SELECT id, due_at, fired_at, snoozed_until FROM reminders WHERE series_id = ? AND completed_at IS NULL ORDER BY due_at", rule);
+
+    // It fires; the next one (today's) is created. The owner puts the first off.
+    expect(fire.fireDueReminders(now)).toBe(1);
+    expect(series().map((r) => r.due_at)).toEqual([dayStart - 2 * DAY, dayStart]);
+    await actions.snoozeReminderAction(first, now + 2 * HOUR);
+    expect(series()[0]).toMatchObject({ fired_at: null, snoozed_until: now + 2 * HOUR });
+
+    // Today's fires. Before: the snoozed one counted as "the next one", so nothing was created after it.
+    expect(fire.fireDueReminders(now + 1)).toBe(1);
+    expect(series().map((r) => r.due_at)).toEqual([dayStart - 2 * DAY, dayStart, dayStart + DAY]);
+
+    // The one put off fires again when its snooze ends — and adds nothing.
+    expect(fire.fireDueReminders(now + 3 * HOUR)).toBe(1);
+    expect(series().map((r) => r.due_at)).toEqual([dayStart - 2 * DAY, dayStart, dayStart + DAY]);
+
+    // Tomorrow's, itself put off before it was due, is not created a second time either.
+    const tomorrow = series()[2].id;
+    await actions.snoozeReminderAction(tomorrow, dayStart + DAY + 5 * HOUR);
+    const { completeReminder } = await import("@/server/reminder-core");
+    completeReminder(series()[1].id);
+    expect(series().map((r) => r.due_at)).toEqual([dayStart - 2 * DAY, dayStart + DAY]);
+  });
+});
+
+describe("T13 — a repeat rule that never comes round", () => {
+  it("is refused with the reason, instead of being saved and vanishing", async () => {
+    const actions = await import("@/server/reminders");
+    const day = new Date(Date.now() + DAY).toISOString().slice(0, 10);
+    const res = await actions.createReminderAction({}, form({ title: "Ended already", dueDate: day, dueTime: "09:00", rrule: "FREQ=DAILY;UNTIL=20200101T000000Z", contactId: null }));
+    expect(res.error).toMatch(/never comes round again/);
+    expect(rows("SELECT id FROM reminders")).toEqual([]);
+    // A rule with a future end is fine.
+    expect(await actions.createReminderAction({}, form({ title: "A week of it", dueDate: day, dueTime: "09:00", rrule: "FREQ=DAILY;COUNT=7", contactId: null }))).toEqual({ created: true });
+    // Editing a rule into one that is over is refused too, and the rule is left as it was.
+    const definer = one<{ id: number }>("SELECT id FROM reminders WHERE rrule IS NOT NULL");
+    const edited = await actions.updateReminderAction(definer.id, form({ title: "A week of it", dueDate: day, dueTime: "09:00", rrule: "FREQ=DAILY;UNTIL=20200101T000000Z", contactId: null }));
+    expect(edited.error).toMatch(/never comes round again/);
+    expect(one<{ rrule: string }>("SELECT rrule FROM reminders WHERE id = ?", definer.id).rrule).toBe("FREQ=DAILY;COUNT=7");
+  });
+});
+
+describe("T14 — putting something off until tomorrow", () => {
+  it("means the start of tomorrow where the owner is, not 24 hours from the click", async () => {
+    const { snoozeUntil } = await import("@/lib/cadence/engine");
+    const time = await import("@/lib/time");
+    const at = (date: string, clock: string, tz = "Europe/London") => time.fromWallClock(tz, date, clock);
+    // 5pm in London, in summer (UTC+1).
+    const click = at("2026-06-10", "17:00");
+    expect(snoozeUntil("1d", click, "Europe/London")).toBe(at("2026-06-11", "00:00"));
+    expect(snoozeUntil("3d", click, "Europe/London")).toBe(at("2026-06-13", "00:00"));
+    expect(snoozeUntil("1w", click, "Europe/London")).toBe(at("2026-06-17", "00:00"));
+    // The owner's day, not the server's: 11pm on the 10th in Los Angeles is already the 11th in UTC.
+    expect(snoozeUntil("1d", at("2026-06-10", "23:00", "America/Los_Angeles"), "America/Los_Angeles")).toBe(at("2026-06-11", "00:00", "America/Los_Angeles"));
+    // A month on, the day kept or clamped — across the clocks changing.
+    expect(snoozeUntil("1m", at("2026-01-31", "10:00"), "Europe/London")).toBe(at("2026-02-28", "00:00"));
+    expect(snoozeUntil("1m", at("2026-03-15", "10:00"), "Europe/London")).toBe(at("2026-04-15", "00:00"));
+    expect(snoozeUntil("1m", at("2026-12-20", "10:00"), "Europe/London")).toBe(at("2027-01-20", "00:00"));
+  });
+
+  it("a reminder put off by a day is back at the start of that day", async () => {
+    const actions = await import("@/server/reminders");
+    const time = await import("@/lib/time");
+    setting("timezone", "Asia/Tokyo");
+    const id = ins("reminders", { title: "Later", due_at: Date.now() - HOUR, created_at: 1, updated_at: 1 });
+    await actions.snoozeReminderAction(id, { days: 1 });
+    const until = one<{ snoozed_until: number }>("SELECT snoozed_until FROM reminders WHERE id = ?", id).snoozed_until;
+    expect(time.wallClock("Asia/Tokyo", until).time).toBe("00:00");
+    expect(until).toBe(time.startOfDayIn("Asia/Tokyo", Date.now(), { days: 1 }));
+    // Out-of-range values are ignored.
+    await actions.snoozeReminderAction(id, { days: 0 });
+    await actions.snoozeReminderAction(id, { days: 100000 });
+    expect(one<{ snoozed_until: number }>("SELECT snoozed_until FROM reminders WHERE id = ?", id).snoozed_until).toBe(until);
+  });
+});

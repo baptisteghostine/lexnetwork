@@ -20,7 +20,7 @@ import type { ChangeTriage } from "@/lib/ai/triage";
 import { triageFor } from "@/server/ai-triage";
 import { FOLLOWUP_WINDOW_MS, meetingEnd, selectFollowups } from "@/lib/ai/followup";
 import { readAnnotations } from "@/server/ai-annotations";
-import { fromFakeUtc, localParts } from "@/lib/time";
+import { fromFakeUtc, localParts, startOfDayIn } from "@/lib/time";
 
 // The one source of truth for "what is due right now" — the Today page
 // and the digest email both render exactly this (SPEC §3 digest AC).
@@ -111,6 +111,20 @@ export type TodayData = {
 
 export { ownerTimezone };
 
+/**
+ * Which reminders belong on Today (and in its count in the sidebar, and
+ * in the morning email, which is built from the same data). Everything
+ * due today is there from the start of the day — not from the minute it
+ * is due. A reminder with a date and no time is kept at 09:00: it used
+ * to be missing from the page until then, and from that morning's email
+ * altogether, arriving in the next day's. One that was put off comes
+ * back when its snooze ends.
+ */
+export function reminderIsForToday(now: number, timezone: string) {
+  const endOfToday = startOfDayIn(timezone, now, { days: 1 });
+  return sql`CASE WHEN ${reminders.snoozedUntil} IS NOT NULL THEN ${reminders.snoozedUntil} <= ${now} ELSE ${reminders.dueAt} < ${endOfToday} END`;
+}
+
 export function getTodayData(now: number): TodayData {
   const timezone = ownerTimezone();
 
@@ -133,7 +147,7 @@ export function getTodayData(now: number): TodayData {
       and(
         isNull(reminders.rrule),
         isNull(reminders.completedAt),
-        sql`COALESCE(${reminders.snoozedUntil}, ${reminders.dueAt}) <= ${now}`
+        reminderIsForToday(now, timezone)
       )
     )
     .orderBy(asc(reminders.dueAt))

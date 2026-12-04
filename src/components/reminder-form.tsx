@@ -7,6 +7,8 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useTimezone } from "@/components/timezone-context";
+import { wallClock } from "@/lib/time";
 import {
   createReminderAction,
   updateReminderAction,
@@ -35,13 +37,6 @@ export type ReminderInitial = {
   contact: ContactHit | null;
 };
 
-const pad = (n: number) => String(n).padStart(2, "0");
-function localDate(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-function localTime(d: Date): string {
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 export function ReminderForm({
   defaultContact,
@@ -56,16 +51,14 @@ export function ReminderForm({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(initial?.title ?? "");
-  const [date, setDate] = useState(() => {
-    if (initial) return localDate(new Date(initial.dueAt));
-    // Today, in the browser's local date — an empty date input renders as a
-    // blank box on iPhone with no hint of what it is.
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  });
-  const [time, setTime] = useState(() =>
-    initial ? localTime(new Date(initial.dueAt)) : ""
-  );
+  // Dates and times here are the owner's clock (the timezone in
+  // Settings) — the one every list shows them in — not the device's. The
+  // server reads what is typed the same way.
+  const timezone = useTimezone();
+  // Starts at today: an empty date input renders as a blank box on iPhone
+  // with no hint of what it is.
+  const [date, setDate] = useState(() => wallClock(timezone, initial ? initial.dueAt : Date.now()).date);
+  const [time, setTime] = useState(() => (initial ? wallClock(timezone, initial.dueAt).time : ""));
   const [recurrence, setRecurrence] = useState<string>(() => {
     const r = initial?.rrule ?? "";
     if (!r) return "";
@@ -105,13 +98,13 @@ export function ReminderForm({
       ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
-        const dueAt = new Date(`${date}T${time || "09:00"}`).getTime();
         const fd = new FormData();
         fd.set(
           "payload",
           JSON.stringify({
             title,
-            dueAt,
+            dueDate: date,
+            dueTime: time,
             rrule,
             contactId: contact?.id ?? null,
           })

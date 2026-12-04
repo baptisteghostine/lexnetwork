@@ -1,7 +1,7 @@
 // The keep-in-touch engine (SPEC §3). Pure functions — every DB write path
 // funnels through recompute.ts, which calls into here.
 
-import { fromFakeUtc, toFakeUtc } from "@/lib/time";
+import { fromFakeUtc, startOfDayIn, toFakeUtc } from "@/lib/time";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -105,25 +105,25 @@ export function interactionCountsForTouch(
 
 export type SnoozePreset = "1d" | "3d" | "1w" | "1m";
 
-export function snoozeUntil(preset: SnoozePreset, now: number): number {
+/**
+ * When a snoozed contact comes back: the start of the day, that many
+ * calendar days (or one calendar month) on, where the owner is. "Tomorrow"
+ * used to be 24 hours from the click — snoozed at 5pm, the person was
+ * missing from tomorrow's page and tomorrow morning's email until 5pm —
+ * and the month was counted on the server's clock.
+ */
+export function snoozeUntil(preset: SnoozePreset, now: number, tz = "UTC"): number {
   switch (preset) {
     case "1d":
-      return now + DAY_MS;
+      return startOfDayIn(tz, now, { days: 1 });
     case "3d":
-      return now + 3 * DAY_MS;
+      return startOfDayIn(tz, now, { days: 3 });
     case "1w":
-      return now + 7 * DAY_MS;
-    case "1m": {
+      return startOfDayIn(tz, now, { days: 7 });
+    case "1m":
       // Calendar month with day clamping: Jan 31 + 1m = end of February,
-      // not March 3 (raw setMonth overflows short months).
-      const d = new Date(now);
-      const day = d.getDate();
-      d.setDate(1);
-      d.setMonth(d.getMonth() + 1);
-      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      d.setDate(Math.min(day, lastDay));
-      return d.getTime();
-    }
+      // not March 3.
+      return startOfDayIn(tz, now, { months: 1 });
   }
 }
 

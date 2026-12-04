@@ -131,3 +131,41 @@ export function formatInZone(
 export function fallbackTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** The date ("2026-12-05") and time ("09:30") a clock in `tz` shows at this instant. */
+export function wallClock(tz: string, epochMs: number): { date: string; time: string } {
+  const d = new Date(toFakeUtc(tz, epochMs));
+  return {
+    date: `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`,
+    time: `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`,
+  };
+}
+
+/**
+ * The instant at which a clock in `tz` shows this date and time — what a
+ * date and a time typed into a form mean. NaN when either is not one.
+ * (A browser's `new Date("…T09:00")` answers for the zone the device is
+ * in, which is not the owner's when they travel or when the form was
+ * rendered by the server.)
+ */
+export function fromWallClock(tz: string, date: string, time: string): number {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const t = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!d || !t) return NaN;
+  const fake = Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
+  if (Number(t[1]) > 23 || Number(t[2]) > 59 || new Date(fake).getUTCDate() !== Number(d[3])) return NaN;
+  return fromFakeUtc(tz, fake);
+}
+
+/** Midnight in `tz` on the day of `epochMs`, moved by whole calendar days or months (the day clamped to the month's length). */
+export function startOfDayIn(tz: string, epochMs: number, plus: { days?: number; months?: number } = {}): number {
+  const local = localParts(tz, epochMs);
+  let year = local.year;
+  let month = local.month - 1 + (plus.months ?? 0);
+  year += Math.floor(month / 12);
+  month = ((month % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return fromFakeUtc(tz, Date.UTC(year, month, Math.min(local.day, lastDay) + (plus.days ?? 0)));
+}

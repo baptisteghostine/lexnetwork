@@ -16,7 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { CADENCE_PRESETS, snoozeUntil } from "@/lib/cadence/engine";
 import { setCadenceAction, snoozeContactAction } from "@/server/cadence";
-import { useFormatDate } from "@/components/timezone-context";
+import { useFormatDate, useTimezone } from "@/components/timezone-context";
 
 export function CadenceControl({
   contactId,
@@ -30,6 +30,7 @@ export function CadenceControl({
   snoozedUntil: number | null;
 }) {
   const fmt = useFormatDate();
+  const timezone = useTimezone();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [customOpen, setCustomOpen] = useState(false);
@@ -103,7 +104,7 @@ export function CadenceControl({
                   {/* Dex pattern: always show the exact resulting date. */}
                   {menuNow !== null && (
                     <span className="text-xs text-muted-foreground">
-                      {fmt(snoozeUntil(p, menuNow), { month: "short", day: "numeric" })}
+                      {fmt(snoozeUntil(p, menuNow, timezone), { month: "short", day: "numeric" })}
                     </span>
                   )}
                 </DropdownMenuItem>

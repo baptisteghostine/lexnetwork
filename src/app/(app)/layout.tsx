@@ -19,6 +19,7 @@ import { db } from "@/db/client";
 import { contacts, duplicateCandidates, reminders, views } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { getSetting, ownerTimezone } from "@/lib/settings";
+import { reminderIsForToday } from "@/server/today-data";
 import { now as currentTime } from "@/lib/time";
 import { logoutAction } from "@/server/auth";
 import { readHealthIssues } from "@/server/health";
@@ -53,7 +54,7 @@ export default async function AppLayout({
         and(
           isNull(reminders.rrule),
           isNull(reminders.completedAt),
-          sql`COALESCE(${reminders.snoozedUntil}, ${reminders.dueAt}) <= ${now}`
+          reminderIsForToday(now, ownerTimezone())
         )
       )
       .get()?.n ?? 0;

@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useTimezone } from "@/components/timezone-context";
+import { fromWallClock, wallClock } from "@/lib/time";
 import { quickLogAction } from "@/server/quick-add";
 import { cn } from "@/lib/utils";
 
@@ -22,10 +24,6 @@ import { cn } from "@/lib/utils";
 
 type Match = { id: number; label: string; detail: string };
 
-function todayLocalISO(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 export function QuickAdd() {
   const router = useRouter();
@@ -35,7 +33,11 @@ export function QuickAdd() {
   const [picked, setPicked] = useState<{ id: number | null; label: string } | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(todayLocalISO());
+  // "Today" and the date picked are the owner's day (the timezone in
+  // Settings), the one the timeline shows — not the device's.
+  const timezone = useTimezone();
+  const todayLocalISO = useCallback(() => wallClock(timezone, Date.now()).date, [timezone]);
+  const [date, setDate] = useState(todayLocalISO);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -56,7 +58,7 @@ export function QuickAdd() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [todayLocalISO]);
 
   // Contact search, debounced against the mention-search endpoint the
   // note editor already uses.
@@ -84,7 +86,7 @@ export function QuickAdd() {
     setTitle("");
     setDate(todayLocalISO());
     setError(null);
-  }, []);
+  }, [todayLocalISO]);
 
   const options: { id: number | null; label: string; detail: string }[] = [
     ...matches.map((m) => ({ id: m.id as number | null, label: m.label, detail: m.detail })),
@@ -108,7 +110,7 @@ export function QuickAdd() {
     }
     // Noon local time: stable across timezones, never "yesterday" — but
     // never later than now, which noon is for anything logged in the morning.
-    const occurredAt = Math.min(new Date(`${date}T12:00:00`).getTime(), Date.now());
+    const occurredAt = Math.min(fromWallClock(timezone, date, "12:00"), Date.now());
     start(async () => {
       const result = await quickLogAction({
         ...(picked.id !== null
