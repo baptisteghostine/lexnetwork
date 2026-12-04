@@ -67,12 +67,36 @@ describe("captured conversation", () => {
 
   it("validates, keys on conversation + timestamp, and bounds the snippet", () => {
     const msgs = capturedConversationToMessages(parseCapturedConversation(raw)!);
-    expect(msgs.map((m) => m.occurredAt)).toEqual([1000, 2000, 3000]);
+    expect(msgs.map((m) => m.occurredAt)).toEqual([1000, 1001, 2000, 3000]);
     expect(msgs[0].counterpartProfileUrl).toBe("linkedin.com/in/ana-silva-123");
-    expect(msgs[1].snippet!.length).toBeLessThanOrEqual(MESSAGE_SNIPPET_MAX + 1);
-    expect(msgs[1].snippet).toMatch(/…$/);
-    expect(msgs[2].snippet).toBeNull();
+    expect(msgs[2].snippet!.length).toBeLessThanOrEqual(MESSAGE_SNIPPET_MAX + 1);
+    expect(msgs[2].snippet).toMatch(/…$/);
+    expect(msgs[3].snippet).toBeNull();
     expect(msgs.every((m) => m.conversationId === "2-abc==")).toBe(true);
+  });
+
+  // Pre-launch audit, I13: the page shows times to the minute, so a quick
+  // exchange is several messages with one timestamp. All but the first
+  // were dropped.
+  it("keeps every message sent in the same minute, in order, with the same keys each time it is read", () => {
+    const minute = Date.UTC(2026, 10, 3, 9, 41);
+    const quick = {
+      ...raw,
+      messages: [
+        { direction: "outbound", occurredAt: minute, text: "Are you free Thursday?" },
+        { direction: "inbound", occurredAt: minute, text: "Yes" },
+        { direction: "inbound", occurredAt: minute, text: "After 3 works" },
+        { direction: "outbound", occurredAt: minute + 60_000, text: "Great, 3:30 then" },
+      ],
+    };
+    const first = capturedConversationToMessages(parseCapturedConversation(quick)!);
+    expect(first.map((m) => [m.occurredAt - minute, m.direction, m.snippet])).toEqual([
+      [0, "outbound", "Are you free Thursday?"],
+      [1, "inbound", "Yes"],
+      [2, "inbound", "After 3 works"],
+      [60_000, "outbound", "Great, 3:30 then"],
+    ]);
+    expect(capturedConversationToMessages(parseCapturedConversation(quick)!)).toEqual(first);
   });
 
   it("rejects an empty thread or an unknown direction", () => {

@@ -125,18 +125,23 @@ export function capturedConversationToMessages(c: CapturedConversation): LinkedI
     c.counterpartProfileUrl ??
     (c.counterpartPublicIdentifier ? linkedInUrlFromIdentifier(c.counterpartPublicIdentifier) : null);
   const profileUrl = url ? normalizeLinkedInUrl(url) : null;
-  const seen = new Set<number>();
+  const used = new Set<number>();
   const out: LinkedInMessage[] = [];
   for (const m of c.messages) {
-    // Two messages in the same millisecond can't both be keyed; keep the first.
-    if (seen.has(m.occurredAt)) continue;
-    seen.add(m.occurredAt);
+    // The page shows times to the minute, so a quick back-and-forth
+    // arrives as several messages with one timestamp — and a message is
+    // keyed by its time. Each later one in the same minute is placed a
+    // millisecond after the last, in the order the page shows them: all
+    // are kept, in order, and reading the thread again gives the same keys.
+    let occurredAt = m.occurredAt;
+    while (used.has(occurredAt)) occurredAt += 1;
+    used.add(occurredAt);
     out.push({
       conversationId: c.conversationId,
       direction: m.direction,
       counterpartName: c.counterpartName,
       counterpartProfileUrl: profileUrl,
-      occurredAt: m.occurredAt,
+      occurredAt,
       snippet: m.text ? messageSnippet(m.text) : null,
       body: m.text ? messageBody(m.text) : null,
     });

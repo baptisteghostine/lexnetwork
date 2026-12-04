@@ -106,11 +106,13 @@ function describeResult(run) {
   if (run.kind === "sync") {
     const s = r.stats ?? {};
     return (
-      `${run.status === "stopped" ? "Stopped" : "Done"} — ${n(r.connections ?? 0)} connections over ${n(r.pages ?? 0)} pages.\n` +
+      `${run.status === "stopped" ? "Stopped" : r.warning ? "Incomplete" : "Done"} — ${n(r.connections ?? 0)} connections over ${n(r.pages ?? 0)} pages.\n` +
       `New ${n(s.new ?? 0)} · updated ${n(s.updated ?? 0)} · unchanged ${n(s.unchanged ?? 0)}\n` +
       // Why it stopped is the difference between "that's everyone" and
       // "paging broke after one page" — unless it was the Stop button.
-      (run.status === "stopped" ? "" : `Stopped: ${r.stopReason ?? "unknown"}`)
+      (run.status === "stopped" ? "" : `Stopped: ${r.stopReason ?? "unknown"}`) +
+      // A run that did not reach everyone says so, and is not shown as a clean one.
+      (r.warning ? `\n\n⚠ ${r.warning}` : "")
     ).trimEnd();
   }
   return (

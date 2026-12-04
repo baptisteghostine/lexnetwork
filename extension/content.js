@@ -45,6 +45,11 @@ async function endRun(patch) {
 }
 
 class Stopped extends Error {}
+/** LinkedIn said no. The run ends; nobody is marked as checked on the strength of it. */
+class Refused extends Error {}
+
+/** This many profiles in a row with no answer at all means the endpoint moved, not that the people did. */
+const UNREACHABLE_LIMIT = 3;
 
 /** Sleep that wakes early on Stop, so the button feels immediate instead
  * of waiting out a 4 s profile delay. */
@@ -90,10 +95,14 @@ async function runSync(report) {
   // naming, not a silent early stop that looks like success.
   let noNewStreak = 0;
   let stopReason = `hit the ${MAX_PAGES}-page cap`;
+  // Set when the run ended for a reason other than "that was everyone":
+  // the result then carries a warning instead of looking like a clean run.
+  let cutShort = true;
 
   for (let page = 0; page < MAX_PAGES; page++) {
     if (stopRequested) {
       stopReason = "stopped by you";
+      cutShort = false;
       break;
     }
     const res = await fetch(pageUrl(page * PAGE_SIZE), {
@@ -131,6 +140,9 @@ async function runSync(report) {
     const elements = Array.isArray(payload?.elements) ? payload.elements.length : 0;
     if (elements === 0 && (ack.parsed ?? 0) === 0) {
       stopReason = `page ${page + 1} came back empty`;
+      // An empty page is the end of the list only when the list is
+      // complete, or LinkedIn gave no total to check against.
+      cutShort = total !== null && seen < total;
       break;
     }
     if (seen === before) {
@@ -145,6 +157,7 @@ async function runSync(report) {
     }
     if (total !== null && seen >= total) {
       stopReason = `reached the reported total of ${total}`;
+      cutShort = false;
       break;
     }
 
@@ -153,6 +166,7 @@ async function runSync(report) {
     } catch (err) {
       if (!(err instanceof Stopped)) throw err;
       stopReason = "stopped by you";
+      cutShort = false;
       break;
     }
   }
@@ -170,7 +184,13 @@ async function runSync(report) {
     stopReason,
   });
   if (!done?.ok) throw new Error(done?.error ?? "Rolo rejected the import.");
-  return { ...done.result, stopReason, stopped: stopReason === "stopped by you" };
+  // What was read is imported either way (imports only add or update) —
+  // but a run that did not reach everyone must not read as "Done".
+  const warning = cutShort
+    ? `This run did not reach everyone: it read ${seen}${total !== null ? ` of about ${total}` : ""} connections, then ${stopReason}. ` +
+      "What it read was imported. Run it again later; if it stops at the same place, LinkedIn has changed something and the extension needs an update."
+    : null;
+  return { ...done.result, stopReason, stopped: stopReason === "stopped by you", warning };
 }
 
 // ---------- profile-location enrichment (SPEC §9d) ----------
@@ -213,6 +233,15 @@ async function fetchProfile(id, csrf) {
     if (res.status === 429) {
       throw new Error("LinkedIn rate-limited the request. Try again later.");
     }
+    // Neither is a refusal: signed out (401), not allowed (403), LinkedIn's
+    // own "we think you are a robot" (999), or being sent to the sign-in
+    // page. Asking the next profile would be pushing against a closed door.
+    if (res.status === 401 || res.status === 403 || res.status === 999 || (res.redirected && /\/(login|authwall|checkpoint)/.test(res.url))) {
+      throw new Refused(
+        `LinkedIn refused the request (HTTP ${res.status}). The run has stopped and nothing more was asked. ` +
+          "Check that you are still signed in to LinkedIn, then try again another day."
+      );
+    }
     lastStatus = res.status;
     if (!res.ok) continue;
     workingEndpoint = build;
@@ -239,6 +268,9 @@ async function runEnrich(report) {
   // after each batch, and on Stop — a checked profile must be stamped
   // even when the run ends early, or the queue re-offers it tomorrow.
   let pending = [];
+  // Profiles that gave no answer, held back until it is clear whether
+  // that was about them or about LinkedIn (see UNREACHABLE_LIMIT).
+  let unanswered = [];
   const flush = async () => {
     if (pending.length === 0) return;
     const ack = await chrome.runtime.sendMessage({ type: "enrichResult", results: pending });
@@ -248,8 +280,28 @@ async function runEnrich(report) {
     if (ack.warning) warning = ack.warning;
   };
 
+  // Asked in this run and got no answer. Rolo offers them again (they are
+  // not marked as checked yet), so they are skipped rather than asked twice.
+  const tried = new Set();
+  let answered = 0;
+  // The run is ending normally with a few unanswered profiles in hand. If
+  // LinkedIn answered for anyone at all, those were one-offs — a member
+  // who left — and are marked as checked. If it answered for nobody, the
+  // run proved nothing about them.
+  const settle = () => {
+    if (unanswered.length === 0) return;
+    if (answered > 0) pending.push(...unanswered);
+    else {
+      warning =
+        warning ??
+        `LinkedIn gave no answer for ${unanswered.length === 1 ? "the one profile" : `any of the ${unanswered.length} profiles`} asked. Nobody was marked as checked.`;
+    }
+    unanswered = [];
+  };
+
   for (;;) {
     if (stopRequested) {
+      settle();
       await flush();
       return { attempted, located, stopReason: "stopped by you", stopped: true, warning };
     }
@@ -258,18 +310,22 @@ async function runEnrich(report) {
       batchSize: ENRICH_BATCH,
     });
     if (!batch?.ok) throw new Error(batch?.error ?? "Rolo wouldn't hand out work.");
-    const profiles = batch.profiles ?? [];
+    const offered = batch.profiles ?? [];
+    const profiles = offered.filter((p) => !tried.has(p.publicIdentifier));
     const queued = batch.queued ?? 0;
     const remainingToday = batch.remainingToday ?? 0;
-    // Empty means either the queue is drained or today's budget is spent.
-    // Both are a clean stop, not a failure.
+    // Empty means either the queue is drained or today's budget is spent
+    // (or all that is left is what already went unanswered in this run).
+    // All are a clean stop, not a failure.
     if (profiles.length === 0) {
+      settle();
+      await flush();
       return {
         attempted,
         located,
         queued,
         stopReason:
-          queued > 0
+          offered.length === 0 && queued > 0
             ? "today's budget is spent — it picks up again tomorrow"
             : "every contact has been checked",
         warning,
@@ -281,11 +337,36 @@ async function runEnrich(report) {
 
     for (const p of profiles) {
       if (stopRequested) break;
-      const payload = await fetchProfile(p.publicIdentifier, csrf);
-      pending.push({
-        publicIdentifier: p.publicIdentifier,
-        location: payload?.__unreachable ? null : extractLocationFrom(payload),
-      });
+      let payload;
+      try {
+        payload = await fetchProfile(p.publicIdentifier, csrf);
+      } catch (err) {
+        // Hand back what was really learned before stopping; the profile
+        // that was refused is not among it, so Rolo offers it again.
+        await flush().catch(() => {});
+        throw err;
+      }
+      if (payload?.__unreachable) {
+        // One profile that does not answer is a member who left. Several
+        // in a row is LinkedIn no longer answering this request at all:
+        // stop, and do not mark any of them as checked — that would put
+        // them out of reach for months on the strength of an error.
+        tried.add(p.publicIdentifier);
+        unanswered.push({ publicIdentifier: p.publicIdentifier, location: null });
+        if (unanswered.length >= UNREACHABLE_LIMIT) {
+          await flush().catch(() => {});
+          throw new Refused(
+            `LinkedIn did not answer ${unanswered.length} profile requests in a row (HTTP ${payload.__unreachable}). ` +
+              "The run has stopped. Those contacts were not marked as checked. If this keeps happening, LinkedIn has changed something and the extension needs an update."
+          );
+        }
+      } else {
+        // An answer proves the ones before it were one-offs.
+        answered += 1;
+        pending.push(...unanswered);
+        unanswered = [];
+        pending.push({ publicIdentifier: p.publicIdentifier, location: extractLocationFrom(payload) });
+      }
       attempted += 1;
       const progress = { attempted, located, queued, ceiling };
       report(progress);

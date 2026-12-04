@@ -184,7 +184,24 @@ async function contentReady(tabId) {
 async function runScheduledSync() {
   const { autoSync, run } = await chrome.storage.local.get(["autoSync", "run"]);
   if (!autoSync) return;
-  if (run?.status === "running") return; // never stack a second run
+  if (run?.status === "running") {
+    // Never stack a second run — but a record can say "running" long
+    // after its tab was closed, and used to switch the weekly sync off
+    // for good. If no LinkedIn tab has a run going, the record is stale.
+    const tabs = await chrome.tabs.query({ url: "https://www.linkedin.com/*" });
+    const answers = await Promise.all(
+      tabs.map((t) => chrome.tabs.sendMessage(t.id, { type: "isRunning" }).then((r) => Boolean(r?.active)).catch(() => false))
+    );
+    if (answers.some(Boolean)) return;
+    await chrome.storage.local.set({
+      run: {
+        ...run,
+        status: "error",
+        error: "The run was interrupted — the LinkedIn tab closed or reloaded. Nothing was half-written.",
+        updatedAt: Date.now(),
+      },
+    });
+  }
   const { token } = await settings();
   if (!token) return;
 
