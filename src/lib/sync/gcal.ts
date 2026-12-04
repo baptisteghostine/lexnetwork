@@ -10,6 +10,20 @@ const GCAL_BASE =
 export const CALENDAR_PAST_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 export const CALENDAR_FUTURE_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
 
+/**
+ * How often the whole window is read again. The change feed only covers
+ * the window the first request named — a year back and sixty days ahead
+ * of the day Google was connected. Two months on, a meeting booked for
+ * next week was outside it and never arrived. Reading the window again
+ * once a day moves it forward with the calendar.
+ */
+export const CALENDAR_WINDOW_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+/** Is it time to read the whole window again rather than only what changed? */
+export function calendarWindowIsStale(lastWindowAt: number | null | undefined, now: number): boolean {
+  return typeof lastWindowAt !== "number" || now - lastWindowAt >= CALENDAR_WINDOW_REFRESH_MS;
+}
+
 export function buildEventsWindowUrl(opts: {
   now: number;
   pageToken?: string;
@@ -28,7 +42,11 @@ export function buildEventsIncrementalUrl(opts: {
   syncToken: string;
   pageToken?: string;
 }): string {
-  const params = new URLSearchParams({ syncToken: opts.syncToken });
+  // Everything but the window must repeat what the first request said.
+  // Without singleEvents a repeating meeting created after the first
+  // sync arrived as one "master" entry dated at its first occurrence, and
+  // none of its later dates ever became meetings.
+  const params = new URLSearchParams({ syncToken: opts.syncToken, singleEvents: "true" });
   if (opts.pageToken) params.set("pageToken", opts.pageToken);
   return `${GCAL_BASE}?${params.toString()}`;
 }

@@ -17,7 +17,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DAY_MS } from "@/lib/cadence/engine";
 import { encodeFilterParam } from "@/lib/filters/encode";
 import type { FilterClause, FilterSet } from "@/lib/filters/types";
 import { createViewAction } from "@/server/views";

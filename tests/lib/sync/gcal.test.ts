@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildEventsIncrementalUrl,
   buildEventsWindowUrl,
+  calendarWindowIsStale,
+  CALENDAR_WINDOW_REFRESH_MS,
   eventCountsAsMeeting,
   parseCalendarEvent,
   parseEventsPage,
@@ -25,6 +27,24 @@ describe("calendar request builders", () => {
     expect(url.searchParams.get("syncToken")).toBe("tok");
     expect(url.searchParams.has("timeMin")).toBe(false);
     expect(url.searchParams.has("timeMax")).toBe(false);
+  });
+
+  // Pre-launch audit, Y4.
+  it("an incremental request still asks for single occurrences, like the first one did", () => {
+    // Without it, a repeating meeting created after connecting arrived as
+    // one entry dated at its first occurrence and never again.
+    expect(new URL(buildEventsIncrementalUrl({ syncToken: "tok", pageToken: "p2" })).searchParams.get("singleEvents")).toBe("true");
+  });
+
+  it("the whole window is read again once a day, so it moves forward with the calendar", () => {
+    const now = Date.UTC(2026, 11, 4, 9);
+    expect(calendarWindowIsStale(null, now)).toBe(true); // never read since this was added
+    expect(calendarWindowIsStale(undefined, now)).toBe(true);
+    expect(calendarWindowIsStale(now - CALENDAR_WINDOW_REFRESH_MS + 60_000, now)).toBe(false);
+    expect(calendarWindowIsStale(now - CALENDAR_WINDOW_REFRESH_MS, now)).toBe(true);
+    // The window the daily read asks for ends 60 days after *today*.
+    const url = new URL(buildEventsWindowUrl({ now }));
+    expect(url.searchParams.get("timeMax")).toBe(new Date(now + 60 * 24 * 60 * 60 * 1000).toISOString());
   });
 });
 

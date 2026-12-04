@@ -75,3 +75,16 @@ export function unlinkMention(bodyMd: string, kind: Mention["kind"], id: number)
 export function repointMention(bodyMd: string, kind: Mention["kind"], fromId: number, toId: number): string {
   return bodyMd.replace(mentionOf(kind, fromId), `[$1](mention://${kind}/${toId})`);
 }
+
+/**
+ * Every mention as plain words: "[@Ana Silva](mention://contact/12)"
+ * becomes "@Ana Silva". For text Rolo did not write itself and the owner
+ * did not type — a model's answer. A mention is a link between a note
+ * and a person's timeline, and counts towards keeping in touch; only the
+ * owner (or Rolo's own code, for the people who were in the meeting) may
+ * make one. Text that reached the model from outside — a meeting title —
+ * must not be able to.
+ */
+export function plainMentions(bodyMd: string): string {
+  return bodyMd.replace(/\[([^\]]*)\]\(\s*mention:\/\/[^)]*\)/gi, "$1");
+}

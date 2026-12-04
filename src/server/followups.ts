@@ -14,8 +14,10 @@ import {
   meetingEnd,
   parseFollowup,
 } from "@/lib/ai/followup";
+import { sanitizeAgentMarkdown } from "@/lib/agent/writes";
 import { requireAuth } from "@/lib/auth";
 import { DAY_MS } from "@/lib/cadence/engine";
+import { plainMentions } from "@/lib/notes/mentions";
 import { aiConfig, aiEnabled, callAi } from "@/server/ai-client";
 import { readAnnotation, upsertAnnotation } from "@/server/ai-annotations";
 import { recomputeNoteContacts, syncNoteMentions } from "@/server/note-sync";
@@ -98,7 +100,11 @@ export async function captureFollowupAction(input: {
     callId = result.callId;
     const out = result.ok ? parseFollowup(result.text, attendeeIds) : null;
     if (out) {
-      noteMd = out.noteMd;
+      // The model saw the meeting's title and the attendees' names, which
+      // other people wrote. Its words are stored as words: no image (it
+      // would be fetched the moment the note is shown) and no mention
+      // (the people who were there are added below, by id, by Rolo).
+      noteMd = plainMentions(sanitizeAgentMarkdown(out.noteMd)) || noteMd;
       extracted = out.reminders;
     } else if (!result.ok) {
       console.error("[rolo-followup] AI failed, saving verbatim:", result.error);

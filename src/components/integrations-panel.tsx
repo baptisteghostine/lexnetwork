@@ -183,22 +183,42 @@ function GoogleCard({ data }: { data: IntegrationStatus }) {
           <StatusBadge status={data.status} />
         </div>
         {data.connected ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={pending}
-            onClick={() =>
-              start(() => disconnectIntegrationAction({ provider: "google" }))
-            }
-          >
-            Disconnect
-          </Button>
+          <span className="flex items-center gap-1">
+            {data.status !== "active" && (
+              <Button size="sm" asChild>
+                <a href="/api/google/connect">Reconnect</a>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Disconnect Google? Syncing stops and Rolo forgets where it had got to — connecting again later re-reads two years of mail. What is already on your timelines stays."
+                  )
+                ) {
+                  start(() => disconnectIntegrationAction({ provider: "google" }));
+                }
+              }}
+            >
+              Disconnect
+            </Button>
+          </span>
         ) : (
           <Button size="sm" disabled={!data.credsConfigured} asChild>
             <a href="/api/google/connect">Connect Google</a>
           </Button>
         )}
       </div>
+      {data.connected && data.status !== "active" && (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-foreground">
+          Google has stopped accepting Rolo&rsquo;s sign-in, so nothing new is arriving. Choose{" "}
+          <strong>Reconnect</strong> and sign in to the same Google account: syncing carries on from where it
+          stopped and nothing is read again. (There is no need to disconnect first.)
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
         Gmail metadata (senders, subjects, timestamps — never message bodies)
         and read-only Calendar. Emails you send and meetings you attend become

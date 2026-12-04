@@ -18,6 +18,7 @@ import {
   type AutoTagContact,
 } from "@/lib/ai/prompts";
 import { aiEnabled, callAi } from "@/server/ai-client";
+import { isRateLimitError } from "@/lib/ai/call";
 
 // The ai_batch_tag job (SPEC §11): batched auto-tag calls whose output
 // lands in the ai_suggestions queue — never applied directly. Runs
@@ -108,10 +109,24 @@ function loadAutoTagContacts(ids: number[]): AutoTagContact[] {
   }));
 }
 
-/** One batch job run. Each chunk is one logged model call. */
+/** How long to wait after the provider says "too fast", before each further try of the same batch. */
+const RATE_LIMIT_WAITS_MS = [20_000, 60_000, 120_000];
+
+/**
+ * One batch job run. Each chunk is one logged model call.
+ *
+ * On a free tier (30 requests a minute) "Tag everyone" runs into the
+ * limit as a matter of course. A refused batch is waited out and tried
+ * again; if the provider is still refusing, the run stops there rather
+ * than burning the rest of the list against a closed door. Whatever
+ * failed is said: a run that tagged 300 of 2,000 used to finish as a
+ * success.
+ */
 export async function runAiBatchTag(
-  payloadJson: string | null
+  payloadJson: string | null,
+  opts: { sleep?: (ms: number) => Promise<void> } = {}
 ): Promise<AiBatchTagStats> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   if (!aiEnabled()) {
     throw new Error("AI is not configured — the batch cannot run.");
   }
@@ -132,26 +147,41 @@ export async function runAiBatchTag(
     suggestionsAdded: 0,
     batchErrors: 0,
   };
+  let lastError = "";
+  let stoppedAt: number | null = null;
   for (let i = 0; i < ids.length; i += BATCH_SIZE) {
     const chunk = loadAutoTagContacts(ids.slice(i, i + BATCH_SIZE));
     if (chunk.length === 0) continue;
-    const result = await callAi({
-      feature: "auto_tag",
-      system,
-      prompt: buildAutoTagPrompt(chunk),
-      maxTokens: 2048,
-      outputFormat: autoTagFormat(),
-    });
-    stats.contactsProcessed += chunk.length;
+    const ask = () =>
+      callAi({
+        feature: "auto_tag",
+        system,
+        prompt: buildAutoTagPrompt(chunk),
+        maxTokens: 2048,
+        outputFormat: autoTagFormat(),
+      });
+    let result = await ask();
+    for (const wait of RATE_LIMIT_WAITS_MS) {
+      if (result.ok || !isRateLimitError(result.error)) break;
+      await sleep(wait);
+      result = await ask();
+    }
     if (!result.ok) {
       stats.batchErrors += 1;
+      lastError = result.error;
+      if (isRateLimitError(result.error)) {
+        stoppedAt = i;
+        break;
+      }
       continue;
     }
     const suggestions = parseTagSuggestions(result.text, chunk, allTags);
     if (suggestions === null) {
       stats.batchErrors += 1;
+      lastError = "the model's answer could not be read";
       continue;
     }
+    stats.contactsProcessed += chunk.length;
     const now = Date.now();
     for (const s of suggestions) {
       // Re-running a batch before the queue is reviewed must not stack
@@ -194,9 +224,14 @@ export async function runAiBatchTag(
       stats.suggestionsAdded += 1;
     }
   }
-  if (stats.batchErrors > 0 && stats.suggestionsAdded === 0) {
+  if (stats.batchErrors > 0) {
+    const left = ids.length - stats.contactsProcessed;
     throw new Error(
-      `Auto-tag failed: ${stats.batchErrors} batch call(s) errored with no suggestions produced.`
+      `Tagging got through ${stats.contactsProcessed} of ${ids.length} people` +
+        (stats.suggestionsAdded > 0 ? ` (${stats.suggestionsAdded} suggestions are waiting for review)` : "") +
+        `; ${left} were not done` +
+        (stoppedAt !== null ? " because the AI provider kept refusing for being asked too fast" : "") +
+        `: ${lastError}. Run it again later for the rest — people already done are not asked about twice.`
     );
   }
   return stats;

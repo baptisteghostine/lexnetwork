@@ -16,6 +16,22 @@ export const GOOGLE_BASE_SCOPES = [
 export const GOOGLE_CONTACTS_SCOPE =
   "https://www.googleapis.com/auth/contacts.readonly";
 
+/**
+ * Which of the two permissions Rolo needs were not granted: "mail",
+ * "calendar". Google's consent screen lets each be unticked on its own,
+ * and the token reply lists what was actually given.
+ */
+export function missingGoogleScopes(granted: string): ("mail" | "calendar")[] {
+  const have = new Set(granted.split(/\s+/).filter(Boolean));
+  const missing: ("mail" | "calendar")[] = [];
+  // Broader mail scopes include what metadata allows.
+  const mail = ["gmail.metadata", "gmail.readonly", "gmail.modify"].some((s) => have.has(`https://www.googleapis.com/auth/${s}`)) || have.has("https://mail.google.com/");
+  const calendar = ["calendar.readonly", "calendar", "calendar.events.readonly", "calendar.events"].some((s) => have.has(`https://www.googleapis.com/auth/${s}`));
+  if (!mail) missing.push("mail");
+  if (!calendar) missing.push("calendar");
+  return missing;
+}
+
 export function buildGoogleAuthUrl(opts: {
   clientId: string;
   redirectUri: string;

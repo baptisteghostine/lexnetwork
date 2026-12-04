@@ -6,19 +6,21 @@ import { db } from "@/db/client";
 import { calendarEvents, contactEmails, contacts, integrationAccounts, interactions, syncRuns } from "@/db/schema";
 import { recomputeContact } from "@/lib/cadence/recompute";
 import { normalizeEmail } from "@/lib/contacts/normalize";
-import { outboundFetch } from "@/lib/net/fetch";
 import {
   buildEventsIncrementalUrl,
   buildEventsWindowUrl,
+  calendarWindowIsStale,
   CALENDAR_FUTURE_WINDOW_MS,
   CALENDAR_PAST_WINDOW_MS,
   parseEventsPage,
   storedEventCountsAsMeeting,
   type CalendarEventParsed,
 } from "@/lib/sync/gcal";
+import { getSetting, setSetting } from "@/lib/settings";
 import type { SightingInput } from "@/lib/suggestions/rank";
 import {
   accessTokenFor,
+  googleFetch,
   getAccount,
   markAccountError,
   myAddressList,
@@ -48,9 +50,7 @@ class CalendarApiError extends Error {
 }
 
 async function gcalJson(url: string, token: string): Promise<unknown> {
-  const res = await outboundFetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await googleFetch(url, token);
   if (!res.ok) throw new CalendarApiError(res.status, await res.text());
   return res.json();
 }
@@ -310,6 +310,9 @@ function pruneUnseenWindowEvents(
 }
 
 /** One sync tick. Returns null when no active Google account exists. */
+/** When the whole calendar window was last read (settings; a number of ms). */
+export const CALENDAR_WINDOW_AT_KEY = "calendar.window_synced_at";
+
 export async function runCalendarSync(): Promise<CalendarSyncStats | null> {
   const account = getAccount("google");
   if (!account || account.status === "revoked") return null;
@@ -341,6 +344,12 @@ export async function runCalendarSync(): Promise<CalendarSyncStats | null> {
     let syncToken = account.calendarSyncToken;
     let nextSyncToken: string | null = null;
     let pageToken: string | undefined;
+    // Once a day the whole window is read again, so that it moves forward
+    // with the calendar (see CALENDAR_WINDOW_REFRESH_MS).
+    if (syncToken && calendarWindowIsStale(getSetting<number>(CALENDAR_WINDOW_AT_KEY), now)) {
+      syncToken = null;
+      stats.fullWindow = true;
+    }
 
     // Event keys seen during a full-window run — anything stored inside the
     // window but absent from the listing was deleted server-side while the
@@ -383,7 +392,10 @@ export async function runCalendarSync(): Promise<CalendarSyncStats | null> {
       await consumePages(false);
     }
 
-    if (stats.fullWindow) pruneUnseenWindowEvents(now, seenKeys, touched);
+    if (stats.fullWindow) {
+      pruneUnseenWindowEvents(now, seenKeys, touched);
+      setSetting(CALENDAR_WINDOW_AT_KEY, now);
+    }
     reconcileMeetingInteractions(now, stats, touched);
 
     for (const id of touched) recomputeContact(id);

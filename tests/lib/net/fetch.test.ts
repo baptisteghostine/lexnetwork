@@ -94,4 +94,68 @@ describe("redirect handling — every hop is allowlist-checked", () => {
       globalThis.fetch = realFetch;
     }
   });
+  // Pre-launch audit, Y16.
+  it("a redirect to another origin never carries the body, or a key under any header name", async () => {
+    const seen: { url: string; method: string; body: unknown; key: string | null }[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), method: init?.method ?? "GET", body: init?.body ?? null, key: new Headers(init?.headers).get("x-api-key") });
+      if (seen.length === 1) {
+        return new Response(null, { status: 307, headers: { location: "https://api.linkedin.com/rest/elsewhere" } });
+      }
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      // A model call: the prompt is the body, the key is not in Authorization.
+      const res = await outboundFetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": "sk-secret", "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "Ana Silva, notes…" }),
+      });
+      // Before: the same POST, prompt and key included, was sent to the second host.
+      expect(res.status).toBe(307);
+      expect(seen).toHaveLength(1);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("a redirect without a body is followed, with every credential header left behind", async () => {
+    const seen: Record<string, string | null>[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      seen.push({ key: h.get("x-api-key"), goog: h.get("x-goog-api-key"), auth: h.get("authorization"), accept: h.get("accept") });
+      return seen.length === 1 ? redirectResponse("https://api.linkedin.com/rest/landing") : new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const res = await outboundFetch("https://www.linkedin.com/start", {
+        headers: { "x-api-key": "k", "x-goog-api-key": "g", authorization: "Bearer t", accept: "application/json" },
+      });
+      expect(res.status).toBe(200);
+      expect(seen[1]).toEqual({ key: null, goog: null, auth: null, accept: "application/json" });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("every request carries a time limit, unless the caller brought its own", async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      await outboundFetch("https://api.anthropic.com/v1/messages");
+      const own = new AbortController().signal;
+      await outboundFetch("https://api.anthropic.com/v1/messages", { signal: own });
+      await outboundFetch("https://www.linkedin.com/x", undefined, { followRedirects: false });
+      expect(signals[0]).toBeInstanceOf(AbortSignal);
+      expect(signals[1]).toBe(own);
+      expect(signals[2]).toBeInstanceOf(AbortSignal);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });

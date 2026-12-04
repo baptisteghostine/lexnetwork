@@ -46,6 +46,12 @@ export class OutboundBlockedError extends Error {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
+/** How long a request may take in all before it is abandoned. Model calls are the slow ones. */
+export const OUTBOUND_TIMEOUT_MS = 120_000;
+
+/** Header names that carry a credential. */
+const CREDENTIAL_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-goog-api-key|x-li-.*|csrf-token)$/i;
+
 /**
  * The only sanctioned way to make an outbound HTTP request. Redirects are
  * followed manually so EVERY hop is checked against the allowlist — with
@@ -65,9 +71,13 @@ export async function outboundFetch(
     followRedirects?: boolean;
   }
 ): Promise<Response> {
+  // No request waits for ever: a host that accepts the connection and
+  // then says nothing used to hold a job — and the scheduler behind it —
+  // until the process was restarted. The caller's own signal wins.
+  const signal = init?.signal ?? AbortSignal.timeout(OUTBOUND_TIMEOUT_MS);
   if (opts?.followRedirects === false) {
     if (!isAllowedOutboundUrl(url)) throw new OutboundBlockedError(url);
-    return fetch(url, { ...init, redirect: "manual" });
+    return fetch(url, { ...init, signal, redirect: "manual" });
   }
   let current = url;
   let method = init?.method?.toUpperCase() ?? "GET";
@@ -81,6 +91,7 @@ export async function outboundFetch(
       method,
       body,
       headers,
+      signal,
       redirect: "manual",
     });
     if (!REDIRECT_STATUSES.has(res.status)) return res;
@@ -89,6 +100,12 @@ export async function outboundFetch(
     if (!location) return res;
     const next = new URL(location, current);
     const crossOrigin = next.origin !== new URL(current).origin;
+    // A 307/308 replays the request as it was — body included. To another
+    // origin that would hand a prompt (contact names, notes) to a host the
+    // request was never meant for, allowlisted or not. Such a redirect is
+    // not followed: the caller gets the 3xx and treats it as a failure.
+    const replaysBody = body !== undefined && body !== null && (res.status === 307 || res.status === 308);
+    if (crossOrigin && replaysBody) return res;
     current = next.toString();
     // 303 (and historical 301/302 practice) turns the replay into a GET;
     // credentials and bodies never travel to a different origin.
@@ -97,9 +114,12 @@ export async function outboundFetch(
       body = undefined;
     }
     if (crossOrigin && headers) {
+      // Keys travel under several names (Anthropic: x-api-key; Google:
+      // x-goog-api-key); none of them follows a request to another origin.
       const clean = new Headers(headers);
-      clean.delete("authorization");
-      clean.delete("cookie");
+      for (const name of [...clean.keys()]) {
+        if (CREDENTIAL_HEADER.test(name)) clean.delete(name);
+      }
       headers = clean;
     }
   }

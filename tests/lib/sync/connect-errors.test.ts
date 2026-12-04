@@ -37,3 +37,19 @@ describe("connectNotice", () => {
     expect(connectNotice({ connect_error: ["access_denied"] })?.text).toMatch(/Test users/);
   });
 });
+
+// Pre-launch audit, Y14.
+describe("a Google connection missing a permission", () => {
+  it("is found from what Google says it granted", async () => {
+    const { missingGoogleScopes, GOOGLE_BASE_SCOPES } = await import("@/lib/sync/google-auth");
+    expect(missingGoogleScopes(GOOGLE_BASE_SCOPES.join(" "))).toEqual([]);
+    expect(missingGoogleScopes("openid https://www.googleapis.com/auth/calendar.readonly")).toEqual(["mail"]);
+    expect(missingGoogleScopes("https://www.googleapis.com/auth/gmail.metadata")).toEqual(["calendar"]);
+    expect(missingGoogleScopes("")).toEqual(["mail", "calendar"]);
+  });
+
+  it("is explained as a box left unticked, not as a code", () => {
+    expect(describeConnectError("missing-permission-calendar")).toMatch(/without permission to read Calendar.*tick every box/);
+    expect(describeConnectError("missing-permission-mail-calendar")).toMatch(/Gmail and Calendar/);
+  });
+});

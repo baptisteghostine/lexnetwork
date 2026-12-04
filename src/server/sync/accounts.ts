@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { integrationAccounts } from "@/db/schema";
+import { outboundFetch } from "@/lib/net/fetch";
 import { getSessionSecret } from "@/lib/auth/secret";
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { getSetting } from "@/lib/settings";
@@ -40,9 +41,10 @@ export function upsertAccount(opts: {
     accountEmail: opts.accountEmail,
     scopes: opts.scopes,
     accessToken: encryptToken(opts.accessToken, secret),
-    refreshToken: opts.refreshToken
-      ? encryptToken(opts.refreshToken, secret)
-      : null,
+    // A provider sends the long-lived token only when it issues a new
+    // one. Reconnecting without one keeps the one already held, rather
+    // than leaving a connection that dies when the hour is up.
+    ...(opts.refreshToken ? { refreshToken: encryptToken(opts.refreshToken, secret) } : {}),
     tokenExpiresAt: opts.tokenExpiresAt,
     ...(opts.myAddresses ? { myAddresses: JSON.stringify(opts.myAddresses) } : {}),
     ...(opts.linkedinDomains
@@ -62,7 +64,7 @@ export function upsertAccount(opts: {
   }
   return db
     .insert(integrationAccounts)
-    .values({ provider: opts.provider, ...values, createdAt: now })
+    .values({ provider: opts.provider, refreshToken: null, ...values, createdAt: now })
     .returning()
     .get();
 }
@@ -193,4 +195,57 @@ export async function accessTokenFor(
     }
     throw err;
   }
+}
+
+// ---------- a sign-in that runs out in the middle of a sync ----------
+//
+// A run is given its access token once, at the start, and Google's lasts
+// an hour. A long first read of a mailbox outlived it: every later
+// request was refused, and the account was marked "reconnect" — though
+// nothing was wrong that a refresh could not fix. A refused request now
+// renews the token once and carries on with the new one.
+
+const renewed = new Map<string, string>();
+let renewing: Promise<string | null> | null = null;
+
+/** The token to send: the one the run was given, or its replacement if it has been renewed since. */
+export function currentGoogleToken(token: string): string {
+  return renewed.get(token) ?? token;
+}
+
+/**
+ * Google refused `staleToken`. Renew through the stored refresh token —
+ * once, however many requests were refused at the same moment. Returns
+ * the new token, or null when the sign-in is really gone (the account is
+ * then marked for reconnecting by accessTokenFor).
+ */
+export function renewGoogleToken(staleToken: string): Promise<string | null> {
+  const already = renewed.get(staleToken);
+  if (already) return Promise.resolve(already);
+  renewing ??= (async () => {
+    try {
+      const account = getAccount("google");
+      if (!account) return null;
+      // An expiry in the past sends accessTokenFor down its refresh path.
+      const fresh = await accessTokenFor({ ...account, tokenExpiresAt: 0 });
+      renewed.clear();
+      renewed.set(staleToken, fresh);
+      return fresh;
+    } catch {
+      return null;
+    } finally {
+      renewing = null;
+    }
+  })();
+  return renewing;
+}
+
+/** A request to Google with the run's token, renewed once if it is refused as expired. */
+export async function googleFetch(url: string, token: string): Promise<Response> {
+  const res = await outboundFetch(url, { headers: { Authorization: `Bearer ${currentGoogleToken(token)}` } });
+  if (res.status !== 401) return res;
+  const fresh = await renewGoogleToken(currentGoogleToken(token));
+  if (!fresh) return res;
+  renewed.set(token, fresh);
+  return outboundFetch(url, { headers: { Authorization: `Bearer ${fresh}` } });
 }

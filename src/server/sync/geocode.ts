@@ -95,10 +95,16 @@ export async function runGeocode(now: number): Promise<GeocodeRunResult> {
         `Nominatim rate-limited the request (HTTP ${res.status}) after ${looked} lookups — the job will back off and continue.`
       );
     }
-    if (!res.ok) {
+    // A refusal of this one string (400 for something unreadable, 414
+    // for one too long) is an answer about the string: nowhere. It is
+    // stamped like any other miss. Thrown instead, the same string was
+    // first in the queue on every run and nothing behind it was ever
+    // placed. Trouble on the server's side (5xx) still stops the run.
+    const aboutThisString = res.status >= 400 && res.status < 500;
+    if (!res.ok && !aboutThisString) {
       throw new Error(`Nominatim returned HTTP ${res.status}.`);
     }
-    const point = parseNominatimResponse(await res.json());
+    const point = aboutThisString ? null : parseNominatimResponse(await res.json());
     looked += 1;
 
     // Fan the answer out to everyone sharing the string; stamp the

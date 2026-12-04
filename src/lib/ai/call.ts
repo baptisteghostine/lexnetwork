@@ -177,3 +177,12 @@ export async function runAiCall(opts: {
     return { ok: false, error: message, callId };
   }
 }
+
+/**
+ * Was this failure the provider saying "too many, too fast" (or "busy")?
+ * Those are about the moment, not about the request: the same call will
+ * work later. Everything else is about the request itself.
+ */
+export function isRateLimitError(message: string): boolean {
+  return /rate.?limit|\b429\b|quota|overloaded|\b529\b|too many requests/i.test(message);
+}

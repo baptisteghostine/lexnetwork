@@ -28,6 +28,11 @@ export function describeConnectError(code: string): string {
   if (c === "no-profile-email") {
     return "Google didn't return an email address for the account. Try again; if it repeats, check that the Gmail API is enabled for the OAuth client's project.";
   }
+  const permission = /^missing-permission-(.+)$/.exec(c);
+  if (permission) {
+    const what = permission[1].split("-").map((p) => (p === "mail" ? "Gmail" : "Calendar"));
+    return `Google connected, but without permission to read ${what.join(" and ")} — on Google's screen the box for it was left unticked. Connect again and tick every box; Rolo reads who you wrote to and when, and your calendar, and nothing else.`;
+  }
   const profile = /^profile-(\d+)$/.exec(c);
   if (profile) {
     return `Google refused the profile read (HTTP ${profile[1]}). Enable the Gmail API for the OAuth client's project in Google Cloud Console, then connect again.`;
@@ -54,7 +59,7 @@ export function connectNotice(params: {
   const ok = Array.isArray(params.connected) ? params.connected[0] : params.connected;
   if (ok) {
     const label = PROVIDER_LABELS[ok] ?? ok;
-    return { kind: "ok", text: `${label} connected. The first sync starts within a few seconds.` };
+    return { kind: "ok", text: `${label} connected. Syncing starts within a few seconds.` };
   }
   return null;
 }

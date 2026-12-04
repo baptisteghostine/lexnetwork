@@ -6,7 +6,6 @@ import { db } from "@/db/client";
 import { contactEmails, integrationAccounts, interactions, syncRuns } from "@/db/schema";
 import { recomputeContact } from "@/lib/cadence/recompute";
 import { normalizeEmail } from "@/lib/contacts/normalize";
-import { outboundFetch } from "@/lib/net/fetch";
 import { getSetting, setSetting } from "@/lib/settings";
 import {
   buildHistoryListUrl,
@@ -27,6 +26,7 @@ import { agentLoggedEmail } from "@/server/interaction-core";
 import { recordSightings } from "@/server/sync/suggestions";
 import {
   accessTokenFor,
+  googleFetch,
   getAccount,
   markAccountError,
   myAddressList,
@@ -97,9 +97,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function gmailJson(url: string, token: string): Promise<unknown> {
-  const res = await outboundFetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await googleFetch(url, token);
   if (!res.ok) {
     const body = await res.text();
     throw isGmailRateLimit(res.status, body)
