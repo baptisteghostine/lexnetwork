@@ -825,6 +825,53 @@ the owner; see that section before revisiting them.
     beyond dropping Gmail's bulk tabs — forwarded school mail all arrives
     from the owner, so what is bulk is judged by reading, as the
     instructions say.
+  - **Found by my own review pass, fixed with tests:** the owner's "read
+    again from" could be overruled by a run already under way when they
+    clicked; a run's count could miss its own changes when recording its
+    start pruned the newest ledger row (SQLite reuses the id); a run that
+    found nothing made the digest "news"; the digest query was unbounded.
+  - **Reviewed independently before merging:** ten findings, all fixed
+    with regression tests (SPEC §14 lists them). The serious ones: a task
+    whose mail connector had expired would report "stopped early" twice a
+    day for ever without the banner or the digest saying so (the banner
+    now counts from the last *complete* run, and a stopped-early run is a
+    reason to send the digest); `start_run` returned the previous run's
+    summary — agent text — at the top of the next unattended run (it now
+    says only how and when the last run ended); and a decision left for
+    the owner was repeated by every later run that re-read the same mail
+    (a line names its message and is reported once). Also: `readThrough`
+    must carry its offset; the Imports page no longer closes a long run;
+    with the switch off, a conversation's changes do not make a digest;
+    when lists are cut the oldest go; web addresses are taken out of
+    agent text in the email. The reviewer checked the weekday arithmetic
+    against a minute-stepping reference over twenty zones and found it
+    sound.
+  - **Fixed in passing:** a WhatsApp stage test that failed between
+    midnight and 03:00 London; the "Ask me first" browser test could end
+    before its last setting was saved and leave the next test in review
+    mode.
+  - **Verified:** `npm run check` clean with 1,167 unit tests (1,107
+    before); Playwright 43 of 43 (1 new: a run driven over real HTTP,
+    the Settings card, the runs list and the banner); `next build`
+    succeeds; the Settings card and the activity page were looked at on
+    the dev server at desktop and phone width.
+  - **Not verifiable here:** the scheduled task itself — it is created
+    in Claude, not in Rolo — and how well a real run follows the
+    instructions against the real mailbox. The first week of runs is the
+    check: the activity page should agree with the mailbox.
+  - **Known limits, accepted (SPEC §14):** how many messages a run read
+    is the agent's word; a second `start_run` closes one that is open.
+  - **Known stubs:** none.
+
+**Next: the owner's part, then a week of watching.** Tick "Allow
+scheduled runs" in Settings → Claude connector, create the scheduled
+task in Claude (weekdays, morning and late afternoon; Gmail and Rolo
+connectors; Rolo's tools on "Always allow"; the instructions pasted from
+Settings), and read the activity page for a week before trusting it.
+After that the candidates are: the job-change pile on Today (530 open —
+noise, not signal), email coverage for outreach (47 of 3,169 contacts
+have an address), and the iPhone-backup WhatsApp probe whenever the
+backup exists.
 
 
 ---
