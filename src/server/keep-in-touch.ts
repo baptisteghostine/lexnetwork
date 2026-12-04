@@ -36,6 +36,8 @@ export type BoardCard = {
   starred: boolean;
   hasPhoto: boolean;
   lastInteractionAt: number | null;
+  /** The rhythm as stored — not always the column's (the Custom column holds many). */
+  cadenceDays: number | null;
 };
 
 export type BoardColumn = {
@@ -82,6 +84,7 @@ export async function readKeepInTouchBoard(): Promise<KeepInTouchBoard> {
       starred: row.starred,
       hasPhoto: row.photoPath !== null,
       lastInteractionAt: row.lastInteractionAt,
+      cadenceDays: row.cadenceDays,
     };
     const list = byBucket.get(key);
     if (list) list.push(card);

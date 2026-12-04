@@ -467,7 +467,14 @@ export async function updateContactFieldAction(input: {
 }): Promise<{ ok: true; value: string | null } | { error: string }> {
   await requireAuth();
   const parsed = inlineFieldInput.safeParse(input);
-  if (!parsed.success) return { error: "Invalid edit." };
+  if (!parsed.success) {
+    return {
+      error:
+        typeof input?.value === "string" && input.value.trim().length > 200
+          ? "That is too long to save — 200 characters at most."
+          : "That could not be saved.",
+    };
+  }
   const { contactId, field } = parsed.data;
   const value = parsed.data.value || null;
 

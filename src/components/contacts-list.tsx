@@ -68,12 +68,14 @@ function EditableCell({
 }: {
   value: string | null;
   width: string;
-  save: (next: string) => Promise<void>;
+  /** Resolves to an error message when the value was not saved. */
+  save: (next: string) => Promise<string | null>;
   label: string;
 }) {
   const [editing, setEditing] = useState(false);
   const [current, setCurrent] = useState(value);
   const [draft, setDraft] = useState("");
+  const [failed, setFailed] = useState<string | null>(null);
   const committed = useRef(false);
 
   const commit = async () => {
@@ -82,8 +84,20 @@ function EditableCell({
     setEditing(false);
     const next = draft.trim();
     if (next === (current ?? "")) return;
-    setCurrent(next || null); // optimistic — the refresh confirms it
-    await save(next);
+    const before = current;
+    setFailed(null);
+    setCurrent(next || null); // shown at once; put back if the save fails
+    let error: string | null;
+    try {
+      error = await save(next);
+    } catch {
+      error = "That could not be saved. Check your connection and try again.";
+    }
+    if (error) {
+      // The cell used to keep showing what was typed, saved or not.
+      setCurrent(before);
+      setFailed(error);
+    }
   };
 
   if (editing) {
@@ -121,8 +135,10 @@ function EditableCell({
       className={cn(
         width,
         "cursor-text truncate rounded border border-transparent px-1 py-0.5 text-left text-[13px] hover:border-border",
-        current ? "text-muted-foreground" : "text-muted-foreground/40"
+        current ? "text-muted-foreground" : "text-muted-foreground/40",
+        failed && "border-destructive/60"
       )}
+      title={failed ?? undefined}
     >
       {current ?? "—"}
     </button>
@@ -230,9 +246,10 @@ export function ContactsList({
 
   const saveField =
     (contactId: number, field: "title" | "company") =>
-    async (value: string) => {
-      await updateContactFieldAction({ contactId, field, value });
+    async (value: string): Promise<string | null> => {
+      const res = await updateContactFieldAction({ contactId, field, value });
       router.refresh();
+      return "error" in res ? res.error : null;
     };
 
   return (

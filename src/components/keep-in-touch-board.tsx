@@ -58,12 +58,19 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
           .find((c) => c.id === id);
         return {
           id,
-          target: card ? columnTargetOf(board.columns, card) : ("unset" as const),
+          // The card's own rhythm when it has one: the Custom column
+          // holds rhythms that are no column's, and an undo that put the
+          // card back by column dropped it into Uncategorized.
+          target: card ? (card.cadenceDays ?? columnTargetOf(board.columns, card)) : ("unset" as const),
         };
       });
+      // Already where it is being put (a card dropped back on its own
+      // column): nothing to do. Assigning again restarted its clock.
+      const moving = from.filter((f) => f.target !== target);
+      if (moving.length === 0) return;
       startTransition(async () => {
-        await setKeepInTouchAction(contactIds, target);
-        setLastMove({ contactIds, from });
+        await setKeepInTouchAction(moving.map((f) => f.id), target);
+        setLastMove({ contactIds: moving.map((f) => f.id), from: moving });
         router.refresh();
       });
     },
@@ -100,6 +107,12 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
         setTriage(false);
         return;
       }
+      // One at a time: a second key before the first move has landed
+      // acted on the same card again, not on the next one.
+      if (pending && e.key !== "j" && e.key !== "k" && e.key !== "ArrowDown" && e.key !== "ArrowUp") {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "u") {
         e.preventDefault();
         undo();
@@ -129,7 +142,7 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [triage, current, queue.length, assignable, move, undo]);
+  }, [triage, current, queue.length, assignable, move, undo, pending]);
 
   useEffect(() => {
     if (triage) cardRef.current?.scrollIntoView({ block: "nearest" });
