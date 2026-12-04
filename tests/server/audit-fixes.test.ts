@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // The pre-launch audit (PLAN.md, 2026-12-04): each test here is a finding
 // a reviewer reproduced, named by its id in that list, and now held shut.
 
-vi.mock("@/lib/auth", () => ({ requireAuth: async () => ({ ok: true }) }));
+vi.mock("@/lib/auth", () => ({ requireAuth: async () => ({ ok: true }), isAuthenticated: async () => true }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
@@ -775,5 +775,40 @@ describe("S14 — signing in with a password hashed at the old cost", () => {
     expect(password.verifyPassword("hunter2-hunter2", now)).toBe(true);
     expect(gate.getSessionGeneration()).toBe(generation); // nobody was signed out
     expect(gate.attemptPassword("hunter2-hunter2")).toEqual({ ok: true });
+  });
+});
+
+describe("P7 / P18 — a note open in two windows", () => {
+  it("the second window to save is told, instead of silently undoing the first; a stale AI summary goes with the old text", async () => {
+    const { NextRequest } = await import("next/server");
+    const { PUT } = await import("@/app/api/notes/[id]/route");
+    const ana = contact("Ana Silva");
+    const loadedAt = Date.now() - 60_000;
+    const note = ins("notes", { contact_id: ana, body_md: "First draft.", summary_ai: "A summary of the first draft.", counts_for_touch: 0, created_at: loadedAt, updated_at: loadedAt });
+    const put = async (body: Record<string, unknown>) => {
+      const res = await PUT(
+        new NextRequest(`http://localhost/api/notes/${note}`, { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+        { params: Promise.resolve({ id: String(note) }) } as never
+      );
+      return { status: res.status, json: (await res.json()) as { savedAt?: number; error?: string } };
+    };
+    const stored = () => one<{ body_md: string; summary_ai: string | null; updated_at: number }>("SELECT body_md, summary_ai, updated_at FROM notes WHERE id = ?", note);
+
+    // Both windows loaded the note at the same moment. The first saves.
+    const first = await put({ bodyMd: "First draft. A paragraph from the laptop.", baseUpdatedAt: loadedAt });
+    expect(first.status).toBe(200);
+    expect(stored()).toMatchObject({ body_md: "First draft. A paragraph from the laptop.", summary_ai: null, updated_at: first.json.savedAt });
+
+    // The second still thinks the note is as it loaded it. Before: its save replaced the paragraph above.
+    const second = await put({ bodyMd: "First draft. A line from the phone.", baseUpdatedAt: loadedAt });
+    expect(second).toMatchObject({ status: 409, json: { error: "conflict" } });
+    expect(stored().body_md).toBe("First draft. A paragraph from the laptop.");
+
+    // The first window carries on saving against its own last save.
+    const again = await put({ bodyMd: "First draft. A paragraph from the laptop. And more.", baseUpdatedAt: first.json.savedAt });
+    expect(again.status).toBe(200);
+    expect(again.json.savedAt).toBeGreaterThan(first.json.savedAt!);
+    // Sending exactly what is stored is never a conflict (a flush on closing the tab).
+    expect((await put({ bodyMd: stored().body_md, baseUpdatedAt: loadedAt })).status).toBe(200);
   });
 });

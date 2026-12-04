@@ -12,7 +12,12 @@ import {
 } from "@/server/note-sync";
 import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
 
-const saveInput = z.object({ bodyMd: z.string().max(200_000) });
+const saveInput = z.object({
+  bodyMd: z.string().max(200_000),
+  // The note's last-saved time as the editor knows it. When the stored
+  // note is newer, someone else — another tab, the phone — saved since.
+  baseUpdatedAt: z.number().int().optional(),
+});
 
 // Autosave endpoint — called from the editor's debounce and (with
 // fetch keepalive) from beforeunload, which server actions can't serve.
@@ -43,12 +48,20 @@ export async function PUT(
   }
 
   const bodyMd = parsed.data.bodyMd;
+  // Two windows on the same note used to overwrite each other in turn,
+  // each autosave silently undoing the other's paragraph. The second one
+  // to save is now told, and its text is left in its box.
+  if (parsed.data.baseUpdatedAt !== undefined && note.updatedAt > parsed.data.baseUpdatedAt && bodyMd !== note.bodyMd) {
+    return NextResponse.json({ error: "conflict", updatedAt: note.updatedAt }, { status: 409 });
+  }
+  // Always later than what it replaces, even within one millisecond.
+  const savedAt = Math.max(Date.now(), note.updatedAt + 1);
   const before = mentionedContactIds(noteId);
   db.transaction(() => {
     db.update(notes)
       // The AI summary described the old text; once the note changes it
       // goes (and can be asked for again if the note is still long).
-      .set({ bodyMd, updatedAt: Date.now(), ...(bodyMd !== note.bodyMd ? { summaryAi: null } : {}) })
+      .set({ bodyMd, updatedAt: savedAt, ...(bodyMd !== note.bodyMd ? { summaryAi: null } : {}) })
       .where(eq(notes.id, noteId))
       .run();
     // note_mentions rows are always derived from the body — resync fully.
@@ -64,5 +77,5 @@ export async function PUT(
     ];
     recomputeNoteContacts(changed);
   }
-  return NextResponse.json({ savedAt: Date.now() });
+  return NextResponse.json({ savedAt });
 }

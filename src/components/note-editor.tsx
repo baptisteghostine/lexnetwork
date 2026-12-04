@@ -125,6 +125,7 @@ export function NoteEditor({
   countsForTouch,
   attachments,
   createdAt,
+  updatedAt,
   startInEdit,
 }: {
   noteId: number;
@@ -132,15 +133,21 @@ export function NoteEditor({
   countsForTouch: boolean;
   attachments: AttachmentInfo[];
   createdAt: number;
+  /** When the note was last saved, as this page loaded it. */
+  updatedAt?: number;
   startInEdit: boolean;
 }) {
   const fmt = useFormatDate();
   const router = useRouter();
   const [body, setBody] = useState(initialBody);
   const [editing, setEditing] = useState(startInEdit);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "error">(
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "conflict">(
     "saved"
   );
+  // The last save this editor knows of; sent with each save so the
+  // server can tell when another window saved in between.
+  const baseUpdatedAt = useRef(updatedAt);
+  const conflicted = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Optimistic — flips immediately, server action confirms via revalidation.
   const [counts, setCounts] = useState(countsForTouch);
@@ -164,17 +171,30 @@ export function NoteEditor({
 
   const save = useCallback(
     async (text: string, keepalive = false) => {
+      // Once another window has saved over this note, this one stops
+      // saving: its text stays in the box to be copied, not written back.
+      if (conflicted.current) return;
       setSaveState("saving");
       try {
         const res = await fetch(`/api/notes/${noteId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ bodyMd: text }),
+          body: JSON.stringify({ bodyMd: text, baseUpdatedAt: baseUpdatedAt.current }),
           keepalive,
         });
+        if (res.status === 409) {
+          conflicted.current = true;
+          setSaveState("conflict");
+          return;
+        }
         if (!res.ok) throw new Error(String(res.status));
-        dirty.current = false;
-        setSaveState("saved");
+        const data = (await res.json().catch(() => null)) as { savedAt?: number } | null;
+        if (typeof data?.savedAt === "number") baseUpdatedAt.current = data.savedAt;
+        // Only what was just sent is saved. Typing that arrived while the
+        // request was in flight is still unsaved — clearing the flag here
+        // lost those keystrokes if the tab was closed straight after.
+        dirty.current = latestBody.current !== text;
+        setSaveState(dirty.current ? "saving" : "saved");
       } catch {
         setSaveState("error");
       }
@@ -320,14 +340,17 @@ export function NoteEditor({
           className={cn(
             "transition-opacity",
             saveState === "saved" && "opacity-0 group-focus-within:opacity-60",
-            saveState === "error" && "text-destructive opacity-100"
+            (saveState === "error" || saveState === "conflict") && "text-destructive opacity-100"
           )}
+          role={saveState === "conflict" ? "alert" : undefined}
         >
           {saveState === "saving"
             ? "saving…"
             : saveState === "error"
               ? "save failed — retrying on next edit"
-              : "saved"}
+              : saveState === "conflict"
+                ? "This note was changed in another window. Copy what you typed here, then reload the page."
+                : "saved"}
         </span>
         {uploadError ? (
           <span role="alert" className="text-xs text-destructive">
