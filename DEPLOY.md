@@ -49,6 +49,7 @@ mainstream proxy sends).
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Optional; both set → AI features appear via Gemini's free tier (key from aistudio.google.com; model e.g. `gemini-3.6-flash`). |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional; the Groq free-tier alternative (key from console.groq.com; model e.g. `openai/gpt-oss-120b`). |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Optional; the Anthropic alternative. When several providers are configured, `AI_PROVIDER=openai\|gemini\|groq\|anthropic` picks (default openai, then gemini, then groq). |
+| `ROLO_SETUP_TOKEN` | Optional. A code the first-run screen asks for before anyone can choose the password. Without it, a fresh instance belongs to whoever opens its address first — fine on your own machine, not on a public address. Not needed once the password exists. |
 | `ROLO_PORT` | Host port for docker compose (default 3000). |
 
 ## Windows (Docker Desktop)

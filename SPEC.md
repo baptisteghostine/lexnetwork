@@ -87,7 +87,7 @@ Conventions used below:
   Recompute triggers: interaction inserted/deleted/repointed for the contact; cadence changed; snooze set/cleared; merge. Recompute is a single pure function in `lib/cadence/` with unit tests; every write path calls it.
 - **What counts for touch** (design decision — flag for review): outbound emails (owner is sender), calendar meetings that occurred, LinkedIn messages in either direction, manually logged interactions, and notes *if* the note's "counts as interaction" toggle is on (default on for notes created from the Today queue's "log interaction", off for plain notes). A counting note counts for the contact it is filed under **and for every contact it @-mentions** (2026-09-22: a note written from Today or the Notes page has no contact of its own, so the mention is the only link — "coffee with @Ana and @Ben" is a touch with both). Group mentions do not count. Inbound-only email does NOT reset the clock — someone emailing you is not you keeping in touch. Reminders firing and field changes never count.
 - A contact is **due** when `next_touch_at <= now`. Overdue-ness = days past due, used for sorting.
-- **Snooze one:** push `next_touch_at` by preset (+1d, +3d, +1w, +1m, or pick date) by setting `snoozed_until`. Snooze does not change cadence and is cleared automatically by the next counting interaction.
+- **Snooze one:** push `next_touch_at` by preset (+1d, +3d, +1w, +1m, or pick date) by setting `snoozed_until`. A preset ends at the start of that day in the owner's timezone (§18). Snooze does not change cadence and is cleared automatically by the next counting interaction.
 - **Snooze all (redistribute):** takes every currently-due contact and spreads them over upcoming days instead of stacking. Exact algorithm:
   1. Collect due contacts, sort: starred first, then most-overdue first.
   2. Parameters: horizon = 21 calendar days (setting), per-day cap = max(3, ceil(count / weekdaysInHorizon)) (setting for the floor).
@@ -146,7 +146,7 @@ Conventions used below:
 - Firing = a `jobs`-scheduler tick marks it fired, writes a timeline interaction (non-counting), and includes it in Today + digest. Complete/snooze/dismiss from Today.
 
 ### Edge cases
-- RRULE with no future occurrence (UNTIL passed): reminder auto-completes.
+- RRULE with no future occurrence (UNTIL passed): refused when created or edited (§18); one that runs out later auto-completes.
 - Contact-attached reminder whose contact is merged: follows the winner; if contact deleted: reminder becomes standalone with a note in its body.
 - Server down at fire time: on startup the scheduler fires everything overdue exactly once (fired state is persisted, not in-memory).
 
@@ -252,7 +252,7 @@ Four sources; every import is a `sync_runs` row with a stored **diff report**: c
 - **LinkedIn official export ZIP:** see §"LinkedIn import" below — first-class.
 - **Google Contacts (People API):** OAuth, initial full sync then incremental via People API syncTokens.
 
-**Idempotency & identity:** each incoming row resolves to a contact by, in order: (1) source-stable external id (LinkedIn profile URL, Google `resourceName`, saved row-identity from a prior run), (2) normalized email exact match, (3) E.164 phone match, (4) exact normalized full-name match *only when* the import row has no email/phone AND exactly one existing contact matches — otherwise it's created as new and left to the dedupe queue. Matched → field-level merge under provenance rules; unmatched → insert.
+**Idempotency & identity:** each incoming row resolves to a contact by, in order: (1) source-stable external id (LinkedIn profile URL, Google `resourceName`, saved row-identity from a prior run), (2) normalized email exact match, (3) E.164 phone match — both only when the names could be one person's (§18, 2026-12-04) —, (4) exact normalized full-name match *only when* the import row has no email/phone AND exactly one existing contact matches — otherwise it's created as new and left to the dedupe queue. Matched → field-level merge under provenance rules; unmatched → insert.
 
 **Field conflict rules on re-import:**
 - Incoming equals stored (after normalization) → unchanged.
@@ -1139,6 +1139,187 @@ What Rolo remembers about a person's guesses follows a merge to the winner and i
 - [ ] Merge moves a guess record to the winner; deleting the contact deletes it.
 - [ ] E2E in a real browser: the Firms page refuses an unknown employer and a mailbox provider, then lists the firm under its tier with its format "set by you"; the contact page shows the guess, its strength and its evidence, and nothing is stored until "Use this address"; the address then shows a "guess" mark, and "it works" confirms it; a bounced email shows its mark on the timeline.
 - [ ] Manual, the owner's: set the format for one firm you know, accept a guess for someone there, send, and see what happens; ask Claude to "propose tiers for my banks" and approve it on the activity page.
+
+---
+
+## 18. Before opening Rolo to other people (2026-12-04)
+
+Five reviews of the whole app, each asked what a stranger would hit that
+its author never does, produced 94 findings (PLAN.md, "Audit before
+opening Rolo to other people"). This section is the specification of
+what changed as a result — each item names the section it amends, and
+where the two disagree this one is current. Why each change was made is
+in the commit that made it.
+
+### First run (new: §12a)
+
+- A new Rolo shows a **getting-started list** on Today until its
+  essential steps are done or it is dismissed: add people, choose how
+  often to keep in touch with someone, log a first exchange; connecting
+  Google and Claude are offered, not required. The steps are worked out
+  from what exists (`lib/onboarding.ts`), never stored; only the
+  dismissal is (`onboarding.dismissed_at`).
+- The **timezone** is taken from the browser the first time the app is
+  opened and none is set, so "today" is the owner's day from the first
+  minute. It is a setting like any other afterwards.
+- Every row of Today's queue can be acted on with a pointer or a finger:
+  open the person, "Caught up" (with an optional line about it), snooze,
+  write to them. The keyboard shortcuts remain.
+- A fresh instance asks for a **setup code** on its first screen when the
+  server was started with `ROLO_SETUP_TOKEN`; without the variable it
+  asks for none (the self-hosted default).
+
+### Dates and times (amends §2, §3, §4)
+
+- **One clock.** A date or time typed anywhere — a reminder, "Log
+  interaction", the quick log — is the owner's wall clock: the timezone
+  in Settings, the one every list is shown in. The browser's and the
+  server's zones play no part.
+- **Snooze** presets end at the *start of the day* that many calendar
+  days (or one calendar month, the day clamped) ahead in the owner's
+  timezone — for a contact and for a reminder alike. (Was: 24 hours
+  from the click.)
+- **Today's reminders are on Today all day.** Today, its count in the
+  sidebar and the morning email show every reminder due before the end
+  of the owner's day, from the start of that day; one due later shows
+  its time. A reminder with a date and no time is due at 09:00. A
+  snoozed reminder returns when its snooze ends. Firing (the timeline
+  entry, the next occurrence) still happens at the due time.
+- **Repeats.** "Monthly" from the 29th–31st and "Yearly" from 29
+  February fall on the month's last day when it is shorter, unless the
+  rule names a day itself (`BYMONTHDAY`, `BYDAY`). A rule with no
+  occurrence still to come is refused when it is created or edited; one
+  that runs out later completes itself as before. A series' "next
+  occurrence" is one that is neither done, fired nor snoozed: putting
+  off a fired occurrence neither hides the next one nor creates one
+  twice. Deleting an unfired occurrence means "not this one" — the rule
+  carries on.
+- An interaction cannot be logged more than ten minutes in the future.
+
+### People and notes (amends §1, §2)
+
+- **Saving the contact form writes the difference.** Addresses,
+  numbers, links, tags and groups that were not changed keep their
+  source, their date and their id. What is added is the owner's. The
+  same number or address entered twice is one; a tag or group deleted
+  meanwhile is ignored. Errors name the field in the form's words.
+- **Nothing points at someone who is gone.** Deleting a contact or a
+  group turns its @- and #-mentions in notes into plain words and
+  clears it from stored calendar attendees. Merging points both at the
+  contact that survives. (An undo of the merge does not point them
+  back.)
+- **A note saves against the version it started from.** If another
+  window saved the note since, the save is refused (409) and that
+  editor stops saving, leaving its text to be copied. A note's AI
+  summary is dropped when its text changes.
+- Deleting a tag, a group, a custom field or a logged exchange asks
+  first, in a dialog that says what goes and what stays.
+- Links are web addresses only (`http`, `https`; a bare `www.` gains a
+  scheme). Attachments are served as downloads unless they are PNG,
+  JPEG, GIF or WebP images.
+
+### Imports and duplicates (amends §8, §10)
+
+- **Files as people have them.** An upload is decoded as UTF-8, UTF-16
+  (marked or recognised) or, failing those, Windows-1252. The separator
+  is detected (comma, semicolon, tab, pipe, or Excel's `sep=` line). A
+  file whose first line is a person, not titles, keeps that person; its
+  columns are numbered and guessed from their contents. Outlook's
+  export maps out of the box. vCard 2.1 quoted-printable values are
+  decoded.
+- **Values.** Birthdays are read in the common written forms and must
+  exist; a placeholder year (1604, 1900 or earlier, the future) is no
+  year. Every address in a cell is taken. A vCard photo is kept only if
+  it is PNG, JPEG, GIF or WebP.
+- **Identity ladder, rungs 2 and 3.** An address or a number can belong
+  to several people. Everyone who holds it is considered, and the row
+  is theirs only if the names could be one person's
+  (`couldBeSamePerson`): the same first name, a known short form, one
+  cut short, an initial — and for a shared *address* also another
+  spelling or the same initial with the same family name; for a shared
+  *number* the family names must agree as well. Otherwise the row is a
+  new contact. A side with no name is compatible with anything.
+- **LinkedIn.** A connection whose name matches exactly one contact is
+  that contact only if the contact has no LinkedIn profile of its own.
+  An export without `Profile.csv` takes as its owner the one name
+  present in at least 80% of the conversations, or nobody.
+- **Duplicate detection.** A contact with no first or last name has no
+  name to compare. A shared address or number between two people whose
+  names could not be one person's is not a signal.
+- **Merge** also carries tag suggestions awaiting an answer, agent
+  calls and answered "people you met" suggestions to the survivor.
+  **Undo** restores the loser under a new id when its old one has been
+  taken, gives the winner back only the columns the merge changed and
+  that have not changed since, and restores the loser's profile card.
+- **Export** is read from a snapshot on a separate read-only
+  connection: the app keeps saving meanwhile. It never contains the
+  password hash, tokens, client secrets or the mail password.
+  **Restore** (`npm run restore-export`) puts an export into an empty
+  Rolo and refuses anything else, saying why.
+
+### Sync and background jobs (amends §9, §9c, §9d, §9e, §11)
+
+- **Gmail** ignores drafts and anything in Spam or Trash; a row
+  recorded from one before is removed.
+- **Reconnecting Google** to the same mailbox keeps the sync's place,
+  the owner's other addresses, the calendar and the long-lived token; a
+  different mailbox starts clean. A consent missing the mail or the
+  calendar permission is refused at the callback. An access token
+  refused in the middle of a run is renewed once and the run continues.
+- **Calendar.** The whole window (a year back, sixty days ahead) is
+  read again once a day (`calendar.window_synced_at`), so it moves with
+  the calendar; incremental requests ask for single occurrences. An
+  all-day event belongs to the dates it names, in any timezone.
+- **Extension.** The location run stops on a refusal (401, 403, 999, a
+  redirect to sign-in) or three profiles in a row with no answer, and
+  marks nobody as checked on the strength of either. A connection sync
+  that stopped for any reason other than reaching the end or the Stop
+  button reports "Incomplete". Several messages in one minute are all
+  kept, a millisecond apart in page order.
+- **WhatsApp text never enters a model prompt** — including through a
+  profile card, a draft, Ask or the voice guide (the rule in CLAUDE.md,
+  now enforced where prompts are built).
+- **AI jobs.** "Tag everyone" waits out a rate limit (20 s, 60 s, 120 s)
+  and then stops; any batch that failed makes the run a failure that
+  says how far it got. A profile card that fails is not tried again for
+  6 h, then 1, 3 and 7 days, unless the person's data changes
+  (`ai.enrich_failures`). A model-written follow-up note is stored
+  without images or mentions.
+- **Jobs do not block on one item:** a meeting brief that cannot be
+  sent, a location the map service refuses.
+- With no mail server configured the digest job is not scheduled at
+  all, rather than failing every morning.
+
+### Saved views and search (amends §7)
+
+- "Not spoken in N+ days" and "Added this year" are stored as what they
+  say (`days`, `thisYear`) and worked out each time a view is opened.
+- Text filters compare folded text (lower-case, without accents) on
+  both sides (`rolo_fold`).
+- Deleting a tag or group leaves a marker — its id, negated — in the
+  views that used it, so a view never adopts the next tag to get the
+  id; it says it lost one.
+- Search ranks before it cuts.
+
+### Security (amends §13, Decisions §6)
+
+- Signing in again is forced for everyone when the password changes
+  (`auth.session_generation`).
+- Password hashes carry their cost (`scrypt$N=65536,r=8,p=2$…`); an
+  older hash is replaced at the next successful sign-in.
+- Client secrets and the mail password are sealed at rest with the
+  token box (`lib/secret-settings.ts`).
+- Cookie-authenticated route handlers refuse cross-site requests and
+  bodies that announce themselves too large. Uploaded archives are
+  bounded per file and in total.
+- Every response carries `X-Content-Type-Options`, `X-Frame-Options`,
+  `frame-ancestors 'none'`, a referrer policy, HSTS and a permissions
+  policy. A script policy is not set yet.
+- Outbound requests time out after 120 s, never replay a body to
+  another origin on a redirect, and drop every credential header there.
+- Sort direction and every other part of a filter are compiled from a
+  closed set; a filter is no longer callable from the browser as an
+  action.
 
 ---
 

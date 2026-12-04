@@ -169,6 +169,7 @@ Everything externally-sourced or manually logged (notes live in `notes`):
 
 `id, name TEXT NOT NULL, filter_json TEXT NOT NULL (versioned {v:1,...}), sort_json TEXT, pinned INTEGER NOT NULL DEFAULT 0, sort_order INTEGER, created_at, updated_at`.
 - Filters are code-versioned JSON; a migration bumps `v` and rewrites when the filter schema changes. Flagged below.
+- A tag or group id in a filter is not an identity (ids are handed out again). When a tag or group is deleted, every view that named it has that id replaced by its negative (`server/view-refs.ts`): a marker that matches nothing and can never be reused, so the view reports that it lost a tag instead of adopting the next one created. Relative clauses (`lastInteraction.days`, `createdAt.thisYear`, 2026-12-04) are resolved when the filter runs; a stored `at`/`from` is a fixed moment.
 
 ## contact_relationships
 
@@ -205,6 +206,7 @@ Covers **both** API syncs and file imports (one lifecycle: started → stats →
 
 `id, winner_contact_id INTEGER NOT NULL (no FK — winner may itself later merge away; keep the log immutable), loser_contact_id INTEGER NOT NULL, loser_snapshot_json TEXT NOT NULL (full loser row + all child rows), repointed_json TEXT NOT NULL (id lists per table moved to winner), field_decisions_json TEXT NOT NULL, merged_at INTEGER NOT NULL, undone_at INTEGER`.
 - Everything needed for undo is in the log itself; no soft-deleted ghost contact rows.
+- 2026-12-04: the snapshot also holds the loser's `ai_suggestions` and its `contact_profile` annotation; `repointed_json.moved` also lists `agent_calls` and `contact_suggestions` rows pointed at the winner. An undo restores the loser under a new id when the old one is taken (the log row keeps the old id: it is a record of the merge, not a pointer), and writes back to the winner only the columns the merge changed that still hold what the merge left. Mentions in note bodies and calendar attendees that were pointed at the winner stay there.
 - `field_decisions_json` holds `{decisions, winnerBefore, winnerAfter}` — the winner's full pre-merge row (undo restores it byte-identical) and post-merge row (undo compares profile columns against it and refuses when they've since been edited).
 
 ## contact_suggestions  *(added table — "People you met" queue, migration 0018)*
@@ -343,6 +345,11 @@ Covers **both** API syncs and file imports (one lifecycle: started → stats →
 - `ai.voice_guide_prev` → `{guide, generatedAt}`: the voice guide before the agent's last `update_voice_guide`, for one undo. `ai.voice_generated_at` doubles as that update's marker (strictly increasing).
 - `agent.write_mode` → `'apply'` (default, also when absent) or `'review'`: whether the connector's writes apply at once or wait on the activity page for the owner's approval (SPEC §14, Phase 15).
 - `agent.autopilot` → `{ enabled, enabledAt, readFrom: { at, setAt } | null }` (SPEC §14, Phase 17). `enabled` is the owner's switch for scheduled runs — absent or false, `start_run` is refused. `enabledAt` restarts the "has it reported" clock and fixes where a first run starts reading. `readFrom` is the owner's "read mail again from": `at` is the day, `setAt` when they chose it; it outranks the last run's cursor until a run that began after `setAt` has finished. Written only by the owner's actions in Settings — no connector tool touches it.
+- `auth.password_hash` → `scrypt$N=65536,r=8,p=2$<salt>$<hash>` (2026-12-04): the cost is part of the hash. A three-part hash (`scrypt$<salt>$<hash>`) is from before, was made at Node's defaults, still verifies, and is replaced at the next successful sign-in. `auth.session_generation` → an integer every session cookie is issued under and checked against; changing the password adds one, which signs every existing session out.
+- **Sealed values** (2026-12-04): `google.client_secret`, `linkedin.client_secret` and `smtp.pass` are stored as `{ "sealed": "<boxed>" }` — `lib/crypto` `encryptToken` under the session secret, like the OAuth tokens — never as typed. A plain string is an older save: it is read as it is and sealed the next time it is read (`lib/secret-settings.ts`). The extension and collector tokens are not sealed yet.
+- `onboarding.dismissed_at` → epoch ms the owner dismissed the getting-started list on Today (SPEC §18). The steps themselves are derived, never stored.
+- `calendar.window_synced_at` → epoch ms the whole calendar window was last read; after 24 h the next sync reads it again instead of only what changed (SPEC §18).
+- `ai.enrich_failures` → `{ "<contact id>": { count, at, newest } }`: profile cards that failed, so they are not retried on every run (SPEC §18). At most 500 entries, oldest dropped. A contact id here is only a hint — the entry is ignored once the contact's data is newer than `newest`.
 - `linkedin_voyager.session` / `linkedin_voyager.enabled` → **retired 2026-09-19** with SPEC §9b; no code reads them any more (a Disconnect before the retirement cleared the session). Historical note: the owner's pasted LinkedIn cookie pair (SPEC §9b), boxed with `lib/crypto` `encryptToken` (same at-rest encryption as OAuth tokens — a live LinkedIn login must not sit plaintext in backups; rotating the session secret invalidates it, surfaced as "reconnect"). `linkedin_voyager.enabled` → boolean, the weekly-sync opt-in toggle.
 
 ---

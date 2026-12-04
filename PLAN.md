@@ -1551,3 +1551,288 @@ conversation that also has the Gmail connector. Claude can already rank
 targets from the file, learn the format from the forwarded sent mail,
 and write drafts in chat. What the connector adds is live data, memory
 between conversations, and the write-back.
+
+---
+
+# Going multi-user: opening Rolo to other people (2026-12-04)
+
+Written for the owner, to be read cold. It answers one question — *what
+has to be true before someone who is not you uses Rolo, and pays for it
+later* — and ends with the decisions that are yours. Nothing in this
+part has been built. CLAUDE.md says to stop and ask before changing the
+auth model or the shape of the schema, and lists "multi-user auth",
+"billing" and "admin panel" as things never to build; so this is a
+proposal, not a start.
+
+## The short version
+
+1. **Do not add accounts to Rolo. Give each person their own Rolo.**
+   One copy of the app and one data folder per customer, each at its own
+   address (`ana.yourdomain`), with a small separate program in front
+   that handles sign-up, creates the copy, and later takes payment. The
+   app itself stays what it is: one person, one password.
+   The reason is in the code: nothing in Rolo knows whose data is whose.
+   86 files talk to the database, through about 800 statements over 39
+   tables, and none of them says "for this person". Teaching every one
+   of them is months of work, and a single statement missed does not
+   crash — it shows one customer another customer's contacts. Separate
+   copies cannot leak into each other, because they do not share
+   anything.
+2. **Start with ten to twenty people you know, by invitation.** Not for
+   caution's sake: Google will not let more than 100 people connect
+   Gmail to an app it has not reviewed, and the review for reading mail
+   takes weeks and an outside security assessment.
+3. **Three features you use cannot be offered to customers as they
+   are**: the LinkedIn browser extension (it breaks LinkedIn's terms —
+   a risk you accepted for your own account, not one to pass on), the
+   free AI tiers (one of them may train on what it is sent), and the
+   public map-lookup service (its policy allows about one request a
+   second for a whole application, all users together).
+4. **The app is now in a state to be given to a stranger** — this pass
+   fixed 81 of the 94 problems five reviews found (the list is under
+   "Audit before opening Rolo to other people" above), rebuilt the
+   first-run experience, and closed the holes that only matter once the
+   server is on the open internet with other people's data on it.
+
+What follows is the reasoning, the work in order, and the decisions.
+
+## 1. Three ways to serve many people
+
+| | **A. One copy per person** (recommended) | B. One program, one database file per person | C. One shared database with an account on every row |
+|---|---|---|---|
+| Changes to the app's 800 statements | none | none, but ~185 entry points must each say whose file to open | all of them, plus 39 tables and the search index |
+| A mistake looks like | a copy that fails to start | a request refused ("no account in scope") | **one customer seeing another's data, silently** |
+| Cost per person | a running process: 128–135 MB of memory measured idle (production build, small database); expect 150–250 MB in use | a few MB | almost nothing |
+| Upgrades | restart each copy, one after another | one restart | one restart, one migration for everyone |
+| Backup, export, deletion of one person | copy or delete one folder | copy or delete one folder | hand-written, per table |
+| Can become B later | yes — the data folders are already in the shape B wants | — | no |
+
+**A is the recommendation**, and not a temporary one. At the size this
+can plausibly reach in its first year (tens to a few hundred people) it
+is also the cheapest in money: a server with 8 GB of memory holds
+roughly forty copies (an estimate from the measurement above; check a
+host's current prices before budgeting), which is well under one pound
+per customer per month. If it outgrows that, B is a move of folders, not
+a rewrite. **C should not be chosen**: it is the only one of the three
+whose failure is invisible.
+
+Why B needs care: in this version of Next.js the request's cookies are
+only readable asynchronously, pages and their layouts render in
+parallel, and the proxy cannot hand state to the page. So "which
+account is this request for" cannot be an ambient fact; each of about
+185 entry points (pages, actions, route handlers, jobs) would have to
+establish it explicitly, and the database module would have to refuse
+any query made without it. That is the design to grow into, not to
+start with.
+
+## 2. What has to be built, in order
+
+Each step is usable on its own, and nothing in a later step is needed
+to try an earlier one with real people.
+
+**M1 — Make one copy safe to run for someone else.** Mostly done in
+this pass: a setup code so a fresh copy cannot be claimed by whoever
+finds its address first (`ROLO_SETUP_TOKEN`), sessions that end when
+the password changes, response headers, stored keys sealed, stronger
+password hashing, attachments that cannot run as pages, an export that
+does not carry keys and can be restored. Still to do:
+
+- Settings the operator provides rather than the customer: the Google
+  client, the mail server, the AI key. Today each is pasted into
+  Settings by the owner; a customer should never see "create an OAuth
+  client in Google Cloud Console". Read them from the environment when
+  present and hide those forms.
+- A health address that says whether the copy started properly. A
+  failed migration is only written to the log today
+  (`src/instrumentation.ts`), so a broken copy looks alive.
+- The login throttle counts wrong passwords in one global counter, so
+  anyone who knows the address can keep its owner locked out (audit
+  S4). That was your decision for a private box; it needs remaking.
+- A full script policy (it needs a nonce on every inline script Next
+  emits), the session cookie always marked Secure when hosted, and the
+  connect "state" tied to the session (audit S10, S13).
+
+**M2 — The front door.** A separate small program (its own folder or
+repository, its own working agreement — it is not Rolo and Rolo's
+non-goals need not bend for it):
+
+- Sign-up by invitation code, an email address confirmed by a link, a
+  chosen address (`ana`), and the terms accepted.
+- Creating a copy: a data folder, a setup code, its own secret (never
+  shared between copies — it seals that copy's tokens), and a container
+  started from one image built once.
+- A router in front that owns `*.yourdomain`, issues the certificates,
+  and overwrites the forwarding headers itself (the app trusts them).
+- Suspending, deleting and exporting a copy on request — the three
+  things data-protection law lets a customer demand.
+- Upgrading every copy: one at a time, checking the health address
+  after each, stopping at the first that fails.
+- Backups that leave the machine: each folder's nightly database
+  backup, its attachments, and its `secret.key` (without the key the
+  stored Google tokens in a restored backup cannot be read).
+- Watching the fleet without reading anyone's data: is each copy up,
+  how full is the disk, did a background job fail.
+
+**M3 — Google, for everyone.** One Google client for the whole service.
+Google only accepts fixed return addresses, so sign-ins must come back
+to one address (`connect.yourdomain`) which passes them on to the right
+copy; the "state" value has to carry which copy, signed. The app builds
+its return address from the request today
+(`api/google/connect/route.ts`, `callback/route.ts`), so this is a
+small, contained change — but it is the one place the copies stop being
+fully independent. Then the review (section 3).
+
+**M4 — Being a product, not a tool.** A page that explains what Rolo is
+before sign-up; help for the three imports people will actually do
+(phone contacts, Google Contacts, LinkedIn's export file); a way to
+reach you; a place that says when something is broken. The first-run
+checklist and the plain-language pages from this pass are the start of
+this, not the end.
+
+**M5 — Payment, later.** In the front door, never in the app: a copy is
+either running or suspended, and that is all Rolo needs to know.
+
+## 3. Things that are not code
+
+**Google's review.** Reading mail headers (`gmail.metadata`) is in
+Google's most restricted class; the calendar is one class below.
+What that means, from Google's own pages:
+
+- An app that has not been reviewed can be used by at most 100 people in
+  its lifetime, each of whom sees a warning screen first. While the app
+  is marked "Testing", every sign-in also expires after seven days —
+  which is why your own connection needs redoing weekly.
+- Review for the restricted class requires a security assessment by an
+  assessor Google has approved, repeated every twelve months, and "can
+  take several weeks". It applies because Rolo keeps the data on a
+  server. I did not look up what assessors charge; ask two before
+  deciding.
+- It also requires a public home page, a privacy policy on the same
+  domain, a video showing how the data is used, and that the use fits
+  Google's limited-use rules. Rolo's use (who you wrote to, when; never
+  the text) is the easy case to defend.
+
+So: a beta of under 100 people can start without the review; a public
+launch with Gmail cannot. The calendar alone needs the lighter review
+and no assessment.
+
+**LinkedIn.** The export file LinkedIn itself provides is sanctioned
+and safe for anyone. The browser extension is not: it breaks LinkedIn's
+User Agreement, and the risk — a restricted account — falls on whoever
+runs it. You accepted that for yourself (CLAUDE.md records it). Shipping
+it to customers puts their accounts at risk on your say-so, and makes
+you the publisher of a tool LinkedIn sends legal letters about.
+
+**AI providers.** Today the AI features run on whichever key is in the
+environment, and two of the supported options are free tiers — one of
+which may use what it is sent to improve its products. For customers'
+contacts that is not acceptable without each of them agreeing to it.
+The choices are a paid provider whose terms exclude training, with a
+daily limit per copy so one customer cannot spend the month's budget;
+or each customer bringing their own key; or no AI in the beta.
+
+**The law (UK).** I am not a lawyer and this is a checklist to take to
+one, not advice. A service that stores other people's address books
+holds personal data about people who never signed up. At the least:
+registration with the ICO (£52 a year for the smallest tier, £47 by
+direct debit), a privacy policy and terms, a data processing agreement
+that names every company the data passes through (the host, the mail
+sender, the AI provider, Google), a way to export and to delete — both
+exist — and a written answer to "what happens to my data if you stop".
+
+**Mail.** Each copy sends the morning email and meeting briefs through
+whatever mail server is in its settings. For customers that should be
+one sending service you run, with the domain's sender records set up so
+the mail is not filed as spam, and its own daily limit.
+
+**Maps.** Placing contacts on the map looks each location up at
+OpenStreetMap's public service, whose policy allows about one request a
+second for an application *summed over all its users* and discourages
+exactly this kind of periodic lookup. Forty copies each doing so from
+one server will get the server blocked. For a hosted service: a paid
+lookup provider, or your own copy of the lookup service, or the map
+without automatic placing.
+
+**The name.** "Rolo" is a chocolate, and it is one syllable short of
+"Rolodex", which is a registered trade mark for exactly this kind of
+product. Have the name checked before buying a domain or printing it on
+anything.
+
+**Watching it run.** "No telemetry of any kind" is one of Rolo's rules,
+and it should stay true of what customers do in the product. Running a
+service still needs to know that it is running. The line I would draw:
+each copy answers "am I healthy" with no personal data in the answer;
+nothing counts clicks or pages; errors stay in that copy's own log.
+
+## 4. What is still open in the app
+
+Thirteen findings from the audit are not fixed; each is listed above
+with where it is. Two matter for a launch: **S4** (the lockout, above)
+and **I10** (an import of tens of thousands of rows freezes the app
+while it runs). The rest are rough edges a beta user is unlikely to
+meet (a calendar meeting deleted by hand can come back; two morning
+emails after downtime; the command palette acting on a stale result).
+
+Not looked at in this pass, and worth doing before strangers arrive:
+a read-through with a screen reader; the app in a language other than
+English (dates follow a fixed British format); and a week of your own
+daily use of *this* branch, which no test replaces.
+
+## 5. Decisions that are yours
+
+Each has my recommendation. None of them is urgent except the first,
+which decides what gets built next.
+
+1. **One copy per person, or accounts inside Rolo?** One copy per
+   person (section 1).
+2. **Who first?** Ten to twenty people you know, by invitation, for a
+   month. They will find what five reviews did not.
+3. **Gmail for customers?** If you want it at a public launch, start
+   Google's review now — it is the longest lead time here and runs in
+   parallel with everything else. The beta fits inside the 100-person
+   allowance meanwhile.
+4. **The LinkedIn extension for customers?** No. Export file only.
+5. **AI for customers?** Off in the beta. Then a paid provider with a
+   per-copy daily limit.
+6. **WhatsApp and the scheduled Claude run for customers?** Not in the
+   beta. Both work per copy as they are; both are a lot to explain and
+   to support.
+7. **The lockout rule** (S4): a counter per visitor under a high global
+   ceiling, instead of one counter for everyone.
+8. **Your own Rolo:** move it onto the same machinery as customer
+   number one, once M2 exists. You will be the first to feel anything
+   wrong with it.
+9. **The name and the domain** (section 3).
+10. **This branch.** It is not on `main`, so it is not on your live
+    server. Merging it deploys it there within minutes. I would use it
+    for a day on a copy of your data first; say the word and I will set
+    that up, or merge it.
+
+## 6. What changes in CLAUDE.md if you say yes
+
+Under the recommendation, less than it seems. The app's non-goals
+(multi-user auth, roles, billing, admin panel) can stay exactly as
+written, because the app stays single-user; the front door is a
+different program with its own agreement. Three lines do need your
+amendment: "No third-party network calls except integrations the owner
+explicitly configured" (a customer's integrations are configured by the
+operator); "telemetry of any kind" (the health address); and the
+LinkedIn section, which is written about one named owner's acceptance
+of risk and says nothing about anyone else.
+
+## 7. Where the facts above come from
+
+Measured here: the memory figure (production build, idle, 25 contacts);
+the counts of files, tables and statements (a read-only analysis of
+this repository on 2026-12-04). Estimates, marked as such: memory in
+use, copies per server, cost per customer. From the publishers' own
+pages, read on 2026-12-04:
+
+- Google, restricted-scope review and the yearly assessment:
+  https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification
+  and https://support.google.com/cloud/answer/13465431
+- Google, the 100-person limit and the seven-day expiry in Testing:
+  https://support.google.com/cloud/answer/15549945
+- ICO fee tiers: https://ico.org.uk/fee
+- OpenStreetMap's lookup policy:
+  https://operations.osmfoundation.org/policies/nominatim/

@@ -18,6 +18,10 @@ services:
       # Optional: pin the session-cookie/token-box secret. When unset a
       # generated secret persists in data/secret.key.
       - SESSION_SECRET=${SESSION_SECRET:-}
+      # Optional: a code the first-run screen asks for before it lets
+      # anyone choose the password. Set it whenever a fresh instance is
+      # reachable from the internet before you have opened it yourself.
+      - ROLO_SETUP_TOKEN=${ROLO_SETUP_TOKEN:-}
       # AI layer (optional) — one provider pair must be set for AI
       # affordances to appear. OpenAI, Gemini (free tier), Groq (free
       # tier) or Anthropic; when several are set,

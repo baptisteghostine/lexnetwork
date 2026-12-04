@@ -82,6 +82,7 @@ data/               # SQLite file, attachments/, backups/ — gitignored
 | Generate migration | `npm run db:generate` |
 | Apply migrations | `npm run db:migrate` |
 | Full pre-done check | `npm run check` (lint + typecheck + test) |
+| Restore an export | `npm run restore-export -- <zip>` (into an empty data folder only; DEPLOY.md) |
 
 ### Environment notes (learned the hard way)
 
@@ -102,6 +103,13 @@ data/               # SQLite file, attachments/, backups/ — gitignored
   up): open the codespace, `npm run dev`, then open the forwarded port from the
   PORTS tab — not `localhost:3000` in your own browser. If a stale server holds
   the port, `lsof -ti:3000 | xargs -r kill`.
+- **One dev server per checkout.** Next refuses to start a second
+  `next dev` in the same directory, and Playwright starts its own on
+  port 3100 — so stop any dev server you have running here before
+  `npm run test:e2e`, or the suite times out waiting for its web server.
+- **A fresh instance on a public address** should be started with
+  `ROLO_SETUP_TOKEN` set: the first-run screen then asks for that code
+  before anyone can choose the password.
 - **Behind a reverse proxy**, Server Actions need the proxy host in
   `ROLO_ALLOWED_ORIGINS` (comma-separated `host[:port]`), or Next rejects every
   mutation as a CSRF mismatch. Proxied dev domains are already allowed.
