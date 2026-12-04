@@ -734,9 +734,65 @@ Campaigns, the derived pipeline, "Drafts to send" and the six tools that drive t
 
 Fuller profiles from captured pages (§9c), suggested addresses and firm tiers (§17), and five tools: `suggest_emails` (read); `record_email_format`, `record_email_outcome`, `propose_firm_tiers`, `suggest_tags` (write). The connector now has fifteen read tools and sixteen write tools. `propose_firm_tiers` introduces a tool that **always** waits for the owner (`alwaysReview`), whatever the write mode. Part (b) of the plan — capturing people from a LinkedIn search page — was dropped by the owner on 2026-11-19: a results page does not carry the team, which is the fact that was missing.
 
-### Phase 17 (not built)
+### Phase 17 — unattended runs (built)
 
-Unattended runs. Scope and acceptance criteria are in PLAN.md until it starts.
+**What it is.** A scheduled task in the owner's Claude — twice on weekdays, with the Gmail and Rolo connectors — does the mail pass with nobody watching: reads what arrived, logs what a person wrote, turns arranged calls and "write to me in January" into reminders, records bounces, drafts the one-week follow-up, and reports. The owner reviews instead of asking. The task lives in Claude, not in Rolo: Rolo calls no model and schedules nothing. What Rolo adds is where a run starts reading, a record of each run, the owner's switch, and two ways of being told — the digest and the banner.
+
+**A run is a `sync_runs` row** of kind `agent_run`, with the lifecycle every sync has: `running` → `success` (complete) or `partial` (stopped early), or `failed` (never reported). `cursor_before` / `cursor_after` are the moment mail had been read through before and after; `stats_json` is Rolo's own count of what the run changed; `report_json` is the agent's summary and what it left for the owner. No new table, no migration (SCHEMA.md).
+
+**Two tools**, both `write` scope (`src/server/agent/write-tools.ts`, store in `src/server/agent/runs.ts`):
+
+| Tool | Does |
+|---|---|
+| `start_run` | Opens a run. Returns `runId`, `readMailFrom` (the cursor), `mailQuery` (the Gmail search: `after:<seconds>` from one hour before the cursor, minus the promotions, social and forums tabs), and how the last run ended. Takes no arguments. |
+| `finish_run` | Closes it: `outcome` (`complete` / `stopped_early`), `readThrough` (received time of the newest message read), `mailRead`, a `summary` (≤ 2,000 characters) and `forOwner` — up to twenty one-line decisions only the owner can make, each optionally about one contact. Returns what Rolo counted. |
+
+They are bookkeeping, not changes to the owner's data, so they return no writes: there is nothing to undo, they are not on the activity page's list of changes, and "Ask me first" does not hold them back — a run can always report in. The connector now has fifteen read tools and eighteen write tools.
+
+**The owner's switch.** Settings → Claude connector → *Scheduled runs* → "Allow scheduled runs" (`settings.agent.autopilot.enabled`, off by default). While it is off `start_run` is refused — "stop here and change nothing" — whatever is scheduled in Claude. It is the stop for a task that follows its instructions, not a lock: the write tools themselves stay available to the owner's conversations, and the way to shut a connection out entirely is still Disconnect. The same card shows the last run, where mail is read from, and the task's instructions ready to copy.
+
+**Where a run starts reading** (`resolveCursor`, pure):
+- from the `cursor_after` of the last run that finished;
+- or from the owner's "Read again from this day" (`agent.autopilot.readFrom`), which wins until a run that *began* after they set it has finished — a run already under way when they clicked cannot overrule them by finishing a minute later;
+- or, before any run, from a week before runs were switched on — a fixed point, so a first run that dies and is retried reads the same mail.
+
+Only `finish_run` moves it, never backwards, never into the future. A run that never reports has moved nothing: the next `start_run` closes it as failed, says so (`previousRunDidNotFinish`), and starts from the same place.
+
+**The same mail twice writes nothing twice.** Nothing new makes this true — it is Phase 15's keys doing what they were built for: `gmail:<message id>` on the exchange, `gmail:<message id>:call` / `:later` / `:bounce` on what follows from it, `nudge:<contact>:<campaign>:<date>` on a follow-up, and the near-duplicate guard behind them. That is why a dead run, the hour of overlap in `mailQuery`, and the owner's "read again" are all safe.
+
+**Rolo counts, not the agent.** `finish_run` reads the ledger for what happened after the run's own `start_run` row, through the run's own connection: changes (successful writes not since undone, by tool), proposals waiting, and calls refused or failed. The agent supplies only how many messages it opened. The anchor is the `start_run` ledger row rather than "the newest id when the run began", because recording a call may first prune old rows and SQLite gives a pruned newest id to the next insert.
+
+**What the owner is told.**
+- *Activity page.* The last five runs above the list of changes: finished / stopped early / did not finish / running, when, the counts, the summary, and each "For you" line with a link to the person. A run still `running` two hours after it began is shown as one that did not finish.
+- *Digest.* A "Claude's activity" section: the runs that reported since the last digest, what they left for the owner, and every ledger row since then that changed something or is waiting — the same rows, by the same rule, as the activity page — up to forty, then "and N more", with a link to review. Changes or a decision left for the owner make the digest worth sending and are news the model cannot call quiet; a run that found nothing is neither. None of it goes into the brief's prompt: a run summary may describe mail Claude read, which is not the in-app provider's to see (§11).
+- *Banner.* While the switch is on, "Claude's scheduled run has not reported since …" once two *working* days have passed since the last run that finished (or since the switch was turned on, if none has). Weekday time is counted in the owner's zone, so Friday evening to Monday morning is not silence.
+
+**The task's instructions** are `AUTOPILOT_PROMPT` (`src/lib/agent/autopilot.ts`), shown in Settings for the owner to paste into the scheduled task: complete by themselves, since the task may run where the skill is not installed. The skill has the same steps under "Running unattended". The rules that differ from a conversation: never ask, record only what is certain, put every decision in `forOwner`; no second follow-up, no tags, no cadence changes, no campaign or voice-guide edits, no firm tiers and no undo on a run; Gmail is read-only. A test holds both texts to tools that exist.
+
+**Text an agent supplies** is cleaned as everywhere else — `summary` through `sanitizeAgentMarkdown`, each `forOwner` line through `cleanLine` — and shown as plain text on the page and escaped in the email, never rendered. A `forOwner` line stores the contact's id with the contact's creation time; if the id has since passed to someone else the line is shown without a name or link.
+
+**Decided while building, cheap to reverse.**
+- A run's report is its own record (`report_json`), not a row in `notes` as the plan said: a note belongs on a person's timeline, and a run is about many people or none.
+- "Two days" is two working days, because the task is scheduled on weekdays.
+- The first run reads one week back; the owner changes that with "Read again from this day".
+- The digest lists at most forty changes.
+- The switch is off until the owner turns it on, so shipping this changes nothing by itself.
+
+**Not built / not Rolo's.** The scheduled task itself is created in Claude by the owner (Settings says how), and Rolo's tools must be set to "Always allow" for it there. Rolo does not check that it exists — only that it reports. How well Claude follows the instructions is seen in use, not in tests.
+
+### Acceptance criteria (Phase 17)
+
+- [ ] Pure: with nothing to go on a first run reads the week before runs were switched on, the same week however often it is tried; a finished run's mark is carried on; the owner's date wins over an earlier run and over one that was under way when it was set, and yields to one that began later; the cursor is never in the future; `mailQuery` starts an hour before the cursor in seconds and drops three tabs; weekday time is counted in the owner's zone, across a weekend, across a clock change, and is zero inside a weekend; a run is overdue after two working days and not over a weekend, not while switched off, and from the switch-on time before the first run.
+- [ ] Switch: off by default; off refuses `start_run` and records no run; a read-only grant can neither start nor finish; unknown arguments, an unknown outcome, an empty summary and a twenty-first note are refused.
+- [ ] A run: reports where to read from and why; counts changes, proposals waiting and refusals itself, by tool, and only what came through its own connection; the next run starts at `readThrough`; with no mail the mark stays; it never moves backwards or into the future; stopped early keeps what it got through; a second `finish_run` changes nothing; an unknown run, a superseded run and a sync of another kind are refused; the report is stored cleaned, refused when it names a contact that does not exist, and never points at a stranger who inherited an id.
+- [ ] Bookkeeping: in "Ask me first" a run still starts and reports, its writes are queued and counted as waiting, the run tools leave `writes_json = '[]'`, are not on the activity list and cannot be undone.
+- [ ] **A second run over the same mail writes nothing**: after one full pass (a reply and its note, a call reminder, a new correspondent and their message, a bounce, a follow-up draft), a second pass leaves every table byte-identical and counts zero changes.
+- [ ] **A run that dies half-way resumes without duplicates**: three of six steps, no `finish_run`; the next run is told, starts from the same cursor with the same query, closes the dead run as failed with no `cursor_after`, adds exactly the other three, and leaves what one clean run leaves.
+- [ ] **The digest lists exactly the ledger rows since the last one**: a change before the last digest, a read and a no-op are absent; writes, an undone write, the undo and a waiting proposal are present, in order, each in its state; the run and its "For you" line are there; agent text is escaped; with nothing since, there is no section; a run that found nothing does not stop a quiet digest from being skipped.
+- [ ] Banner: silent while reporting and over a weekend; raised after two working days naming the day of the last report; a run that started and never reported does not count; silent once switched off.
+- [ ] The task's instructions and the skill name only tools that exist, name every tool the run needs and none it is told not to use; a write grant's server instructions say how a run begins and ends and a read grant's do not.
+- [ ] E2E in a real browser over real HTTP: `start_run` is refused until the owner ticks the switch in Settings; the instructions are shown in full; a run is started, logs a reply and finishes through the MCP endpoint; the activity page shows it finished with its counts, its summary as plain text (markup not rendered), its "For you" line linked to the person, and the change below — but no row for the run tools; "Read again from this day" is saved and the next `start_run` says the owner set it; the banner is absent while reporting, present after a week of silence, and gone once the switch is off.
+- [ ] Manual, the owner's: tick the switch, create the scheduled task in Claude with the pasted instructions and Rolo's tools on "Always allow", let it run for a week, then check that the activity page and the mailbox agree.
 
 ### Acceptance criteria (Phase 15)
 

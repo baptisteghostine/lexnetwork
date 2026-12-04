@@ -792,11 +792,40 @@ the owner; see that section before revisiting them.
     show a mismatch at once, and the fix would be on the server.
   - **Known stubs:** none.
 
-**Next: a week of real use, then Phase 17 — Autopilot.** Phase 17 needs
-Rolo's write tools on "always allow", so it should follow supervised use
-of drafts, campaigns, guesses and tag suggestions: what Claude picks,
-what the owner rewrites, rejects and undoes is the input. The
-iPhone-backup WhatsApp probe can run alongside whenever the backup exists.
+- ✅ **Phase 17 — Autopilot: unattended runs** (2026-12-04, SPEC §14; no
+  migration — a run is a `sync_runs` row of kind `agent_run`; no new
+  dependency). Started on the owner's word after two weeks of supervised
+  use of the connector.
+  - **What Rolo gained:** two tools, `start_run` and `finish_run`
+    (fifteen read tools, eighteen write). A run is told where the last
+    one stopped reading the forwarding mailbox and given the Gmail search
+    to use; when it is done it reports what it read through, a summary,
+    and what only the owner can decide. Only that report moves the
+    cursor — never backwards, never past what was read — so a run that
+    dies half way has moved nothing and the next one reads the same mail
+    again, which the Phase 15 keys make harmless.
+  - **The owner's switch:** Settings → Claude connector → Scheduled runs.
+    Off by default; while it is off `start_run` is refused. The card
+    also shows the last run, where mail is read from (with "Read again
+    from this day"), and the task's full instructions to copy into a
+    scheduled task in Claude.
+  - **Told without asking:** the activity page lists the last five runs
+    with their counts, summary and "For you" lines; the daily digest
+    gains "Claude's activity" — the runs that reported and exactly the
+    ledger rows since the last digest; the app-wide banner says when the
+    task has not reported for two working days.
+  - **Rolo counts, not the agent:** what a run changed is read off the
+    ledger — changes by tool, proposals waiting, calls refused.
+  - **The playbook:** a "Running unattended" section in the skill, a
+    paragraph in the server instructions, and `AUTOPILOT_PROMPT` — the
+    instructions shown in Settings, complete by themselves.
+  - **Changed from the plan:** the run's report is its own record, not a
+    note (a run is about many people or none); "two days" is two working
+    days, since the task runs on weekdays; no triage query is hard-wired
+    beyond dropping Gmail's bulk tabs — forwarded school mail all arrives
+    from the owner, so what is bulk is judged by reading, as the
+    instructions say.
+
 
 ---
 
@@ -1271,7 +1300,7 @@ accepts a prefilled compose link (`mailto:` and the web deep link), and
 whether a `bcc` to the forwarding Gmail survives — if it does, sent mail
 arrives instantly with real headers and Rolo's own sync sees it too.
 
-### Phase 17 — Autopilot
+### Phase 17 — Autopilot — ✅ built 2026-12-04
 
 **Goal:** Rolo updates itself; the owner reviews instead of asking.
 
