@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Cake, Star } from "lucide-react";
 
 import { ContactAvatar } from "@/components/contact-avatar";
+import { GettingStarted } from "@/components/getting-started";
+import { PageHeader, SectionTitle } from "@/components/page-header";
 import { TodayAgenda } from "@/components/today-agenda";
 import { TodayChanges } from "@/components/today-changes";
 import { TodayFollowups } from "@/components/today-followups";
@@ -10,9 +12,10 @@ import { TodayReminders } from "@/components/today-reminders";
 import { TodayResurface } from "@/components/today-resurface";
 import { TodaySuggestions } from "@/components/today-suggestions";
 import { requireAuth } from "@/lib/auth";
-import { now as currentTime } from "@/lib/time";
+import { formatInZone, now as currentTime } from "@/lib/time";
 import { aiEnabled } from "@/server/ai-client";
 import { openSuggestions } from "@/server/sync/suggestions";
+import { getOnboarding } from "@/server/onboarding";
 import { getTodayData } from "@/server/today-data";
 
 export const dynamic = "force-dynamic";
@@ -35,77 +38,79 @@ export default async function TodayPage() {
     primaryEmail: c.primaryEmail,
   }));
 
-  const counts = [
-    data.reminders.length > 0 &&
-      `${data.reminders.length} reminder${data.reminders.length > 1 ? "s" : ""}`,
-    `${items.length} due`,
-    data.changes.some((c) => !c.lowSignal) &&
-      `${data.changes.filter((c) => !c.lowSignal).length} job change${data.changes.filter((c) => !c.lowSignal).length > 1 ? "s" : ""}`,
-    data.birthdays.length > 0 &&
-      `${data.birthdays.length} birthday${data.birthdays.length > 1 ? "s" : ""}`,
-    data.agenda.length > 0 &&
-      `${data.agenda.length} meeting${data.agenda.length > 1 ? "s" : ""}`,
-    data.followups.length > 0 &&
-      `${data.followups.length} to debrief`,
-    data.awaitingReply.length > 0 &&
-      `${data.awaitingReply.length} awaiting reply`,
-    data.draftsToSend > 0 &&
-      `${data.draftsToSend} draft${data.draftsToSend > 1 ? "s" : ""} to send`,
-    data.resurface.length > 0 &&
-      `${data.resurface.length} to reconnect`,
-    suggestions.total > 0 &&
-      `${suggestions.total} to add`,
-  ].filter(Boolean);
+  const signalChanges = data.changes.filter((c) => !c.lowSignal).length;
+  const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+  // What today holds, as links to each part of the page.
+  const glance = [
+    { n: data.reminders.length, label: plural(data.reminders.length, "reminder"), href: "#reminders" },
+    { n: data.agenda.length, label: plural(data.agenda.length, "meeting"), href: "#agenda" },
+    { n: data.followups.length, label: "to debrief", href: "#debrief" },
+    { n: items.length, label: "to catch up with", href: "#keep-in-touch" },
+    { n: signalChanges, label: plural(signalChanges, "network update"), href: "#updates" },
+    { n: data.awaitingReply.length, label: "awaiting a reply", href: "#awaiting" },
+    { n: data.draftsToSend, label: `${plural(data.draftsToSend, "draft")} to send`, href: "/outreach" },
+    { n: data.birthdays.length, label: plural(data.birthdays.length, "birthday"), href: "#birthdays" },
+    { n: suggestions.total, label: "to add", href: "#met" },
+  ].filter((g) => g.n > 0);
+  const onboarding = getOnboarding();
+  const dateLabel = formatInZone(data.timezone, now, { weekday: "long", day: "numeric", month: "long" });
 
   return (
     <div>
-      <header className="flex items-center gap-3 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">Today</h1>
-        <span className="text-xs text-muted-foreground">
-          {counts.join(" · ")}
-        </span>
-      </header>
-      <div className="max-w-3xl space-y-6 px-5 py-4">
+      <PageHeader title="Today" meta={dateLabel} />
+      <div className="mx-auto w-full max-w-3xl space-y-7 px-5 py-5">
+        {onboarding.show ? <GettingStarted onboarding={onboarding} /> : null}
+        {glance.length > 1 ? (
+          <nav aria-label="Today at a glance" className="flex flex-wrap gap-1.5">
+            {glance.map((g) => (
+              <a
+                key={g.href}
+                href={g.href}
+                className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              >
+                <span className="font-semibold tabular-nums text-foreground">{g.n}</span> {g.label}
+              </a>
+            ))}
+          </nav>
+        ) : null}
         {/* SPEC §12 section order: reminders → today's agenda → keep-in-touch
             → job changes → birthdays → worth reconnecting → people you met.
             The agenda moved up on 2026-09-20: a meeting in two hours is the
             most time-sensitive thing here and was sitting under a backlog
             of job-change cards. */}
         {data.reminders.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Reminders
-            </h2>
+          <section id="reminders" className="scroll-mt-4 space-y-2">
+            <SectionTitle>Reminders</SectionTitle>
             <TodayReminders items={data.reminders} now={now} />
           </section>
         )}
         {data.agenda.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Today&apos;s agenda
-            </h2>
+          <section id="agenda" className="scroll-mt-4 space-y-2">
+            <SectionTitle>Today&apos;s agenda</SectionTitle>
             <TodayAgenda items={data.agenda} timezone={data.timezone} now={now} />
           </section>
         )}
         {data.followups.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              After your meetings
-            </h2>
+          <section id="debrief" className="scroll-mt-4 space-y-2">
+            <SectionTitle>After your meetings</SectionTitle>
             <TodayFollowups items={data.followups} timezone={data.timezone} />
           </section>
         )}
-        <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <section id="keep-in-touch" className="scroll-mt-4 space-y-2">
+          <SectionTitle
+            aside={
+              <Link href="/keep-in-touch" className="underline-offset-2 hover:text-foreground hover:underline">
+                Who and how often →
+              </Link>
+            }
+          >
             Keep in touch
-          </h2>
-          <TodayQueue items={items} aiEnabled={aiEnabled()} />
+          </SectionTitle>
+          <TodayQueue items={items} aiEnabled={aiEnabled()} anyoneOnACadence={onboarding.hasCadence} />
         </section>
         {data.changes.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Network updates
-            </h2>
+          <section id="updates" className="scroll-mt-4 space-y-2">
+            <SectionTitle>Network updates</SectionTitle>
             <TodayChanges
               items={data.changes}
               now={now}
@@ -114,15 +119,18 @@ export default async function TodayPage() {
           </section>
         )}
         {(data.awaitingReply.length > 0 || data.draftsToSend > 0) && (
-          <section className="space-y-2">
-            <h2 className="flex items-baseline justify-between text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <span>Awaiting reply</span>
-              {data.draftsToSend > 0 ? (
-                <Link href="/outreach" className="font-normal normal-case tracking-normal underline-offset-2 hover:text-foreground hover:underline">
-                  {data.draftsToSend} draft{data.draftsToSend === 1 ? "" : "s"} to send →
-                </Link>
-              ) : null}
-            </h2>
+          <section id="awaiting" className="scroll-mt-4 space-y-2">
+            <SectionTitle
+              aside={
+                data.draftsToSend > 0 ? (
+                  <Link href="/outreach" className="underline-offset-2 hover:text-foreground hover:underline">
+                    {data.draftsToSend} draft{data.draftsToSend === 1 ? "" : "s"} to send →
+                  </Link>
+                ) : null
+              }
+            >
+              Awaiting reply
+            </SectionTitle>
             {data.awaitingReply.length > 0 ? (
               <ol className="space-y-1">
                 {data.awaitingReply.map((a) => (
@@ -136,7 +144,7 @@ export default async function TodayPage() {
                         {[a.company, a.campaignName].filter(Boolean).join(" · ")}
                       </span>
                       <span className="flex-1" />
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {a.daysWaiting} days since your {a.sentSinceReply > 1 ? "follow-up" : "email"}
                       </span>
                     </Link>
@@ -147,10 +155,8 @@ export default async function TodayPage() {
           </section>
         )}
         {data.birthdays.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Birthdays this week
-            </h2>
+          <section id="birthdays" className="scroll-mt-4 space-y-2">
+            <SectionTitle>Birthdays this week</SectionTitle>
             <ol className="space-y-1">
               {data.birthdays.map((b) => (
                 <li key={b.contactId}>
@@ -172,12 +178,12 @@ export default async function TodayPage() {
                       ) : null}
                     </span>
                     {b.turns !== null ? (
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         turns {b.turns}
                       </span>
                     ) : null}
                     <span className="flex-1" />
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {b.daysUntil === 0
                         ? "today 🎂"
                         : b.daysUntil === 1
@@ -191,18 +197,14 @@ export default async function TodayPage() {
           </section>
         )}
         {data.resurface.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Worth reconnecting
-            </h2>
+          <section id="reconnect" className="scroll-mt-4 space-y-2">
+            <SectionTitle>Worth reconnecting</SectionTitle>
             <TodayResurface items={data.resurface} now={now} aiEnabled={aiEnabled()} />
           </section>
         )}
         {suggestions.rows.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              People you met
-            </h2>
+          <section id="met" className="scroll-mt-4 space-y-2">
+            <SectionTitle>People you met</SectionTitle>
             <TodaySuggestions items={suggestions.rows} now={now} total={suggestions.total} />
           </section>
         )}
