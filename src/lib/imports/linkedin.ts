@@ -78,6 +78,26 @@ export function bodyFromMeta(meta: string | null | undefined): string | null {
   }
 }
 
+/**
+ * The text of a message row for a prompt sent to an in-app AI provider —
+ * which is never WhatsApp's. WhatsApp day rows keep their transcript in
+ * the same `body` slot LinkedIn messages use, and the terms that feature
+ * was built under (SPEC §15, CLAUDE.md) keep that text away from the
+ * in-app providers: it is summarised only by the owner's own Claude,
+ * through the connector. Anything that builds a prompt reads the body
+ * through here, not through `bodyFromMeta`.
+ */
+export function bodyForPrompt(meta: string | null | undefined): string | null {
+  if (!meta) return null;
+  try {
+    const parsed = JSON.parse(meta) as { body?: unknown; channel?: unknown };
+    if (parsed.channel === "whatsapp") return null;
+    return typeof parsed.body === "string" && parsed.body.trim() ? parsed.body : null;
+  } catch {
+    return null;
+  }
+}
+
 export const MESSAGE_SNIPPET_MAX = 160;
 
 /** Collapse whitespace and cut on a word boundary with an ellipsis. */

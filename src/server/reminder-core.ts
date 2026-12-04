@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { contacts, reminders } from "@/db/schema";
 import { sanitizeRrule } from "@/lib/reminders/engine";
-import { materializeNext } from "@/lib/reminders/fire";
+import { materializeNext, startOfOwnerDay } from "@/lib/reminders/fire";
 
 // Creating and completing a reminder, without a session (SPEC §14,
 // Phase 13). The Reminders page actions wrap these behind the cookie;
@@ -72,8 +72,10 @@ export function createReminder(input: CreateReminderInput): CreateReminderResult
       .returning({ id: reminders.id })
       .get();
     // A recurring definer never fires itself — materialize the first
-    // occurrence (dueAt inclusive) as its own row.
-    if (rrule !== null) materializeNext(row.id, input.dueAt - 1);
+    // occurrence (dueAt inclusive) as its own row. A start in the past
+    // ("our anniversary, yearly, since 2019") begins with the next one
+    // from today on, not with every year since.
+    if (rrule !== null) materializeNext(row.id, Math.max(input.dueAt, startOfOwnerDay(now)) - 1);
     return row.id;
   });
   return { ok: true, reminderId, contactId, recurring: rrule !== null };

@@ -237,6 +237,17 @@ export function enqueueJob(opts: {
  * digest settings change (re-aims the pending row).
  */
 export function ensureDigestJob(now: number): void {
+  // The digest is an email. Without a mail account there is nothing to
+  // send, and a job that can only fail died every morning on every new
+  // install and raised a red banner on every page. An untouched pending
+  // row is withdrawn; it comes back when mail is set up (Settings saves
+  // call this again).
+  if (getSmtpSettings() === null) {
+    db.delete(jobs)
+      .where(and(eq(jobs.kind, "digest"), eq(jobs.status, "pending")))
+      .run();
+    return;
+  }
   const tz = ownerTimezone();
   const hour = getSetting<number>("digest.hour") ?? 8;
   let runAt = nextLocalHour(tz, hour, now);

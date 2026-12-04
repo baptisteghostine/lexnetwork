@@ -4,7 +4,7 @@ import { db } from "@/db/client";
 import { interactions, reminders } from "@/db/schema";
 import { nextOccurrence } from "@/lib/reminders/engine";
 import { getSetting } from "@/lib/settings";
-import { fallbackTimezone } from "@/lib/time";
+import { fallbackTimezone, fromFakeUtc, localParts } from "@/lib/time";
 
 // Firing and occurrence materialization (SPEC §4). Exactly-once across
 // crashes is anchored on the persisted fired_at column: the scheduler
@@ -34,6 +34,13 @@ export function dueUnfired(now: number): FireableReminder[] {
  * uncompleted) occurrence after `afterMs`; materializes one if missing.
  * Auto-completes the definer when the rule is exhausted (SPEC §4).
  */
+/** The first instant of today where the owner is. */
+export function startOfOwnerDay(now: number): number {
+  const tz = getSetting<string>("timezone") ?? fallbackTimezone();
+  const local = localParts(tz, now);
+  return fromFakeUtc(tz, Date.UTC(local.year, local.month - 1, local.day));
+}
+
 export function materializeNext(definerId: number, afterMs: number): void {
   const definer = db
     .select()
@@ -112,7 +119,10 @@ export function fireReminder(r: FireableReminder, now: number): boolean {
         })
         .run();
     }
-    if (r.seriesId !== null) materializeNext(r.seriesId, r.dueAt);
+    // The next occurrence is the first one still to come. After downtime —
+    // or a rule whose start is years back — the one that just fired stands
+    // for everything missed; the series does not replay one per tick.
+    if (r.seriesId !== null) materializeNext(r.seriesId, Math.max(r.dueAt, startOfOwnerDay(now) - 1));
   });
   return fired;
 }

@@ -1,10 +1,10 @@
 import "server-only";
 
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { interactions } from "@/db/schema";
-import { bodyFromMeta } from "@/lib/imports/linkedin";
+import { bodyForPrompt } from "@/lib/imports/linkedin";
 import { VOICE_SNIPPETS_MAX, voiceContext } from "@/lib/ai/voice";
 import { getSetting } from "@/lib/settings";
 
@@ -37,13 +37,17 @@ export function outboundSnippets(limit = VOICE_SNIPPETS_MAX): string[] {
       and(
         eq(interactions.kind, "message"),
         eq(interactions.direction, "outbound"),
-        isNotNull(interactions.title)
+        isNotNull(interactions.title),
+        // WhatsApp rows are day summaries whose text may not go to an
+        // in-app provider (SPEC §15) — and "WhatsApp · 4 messages sent"
+        // is not a sample of how the owner writes.
+        ne(interactions.source, "whatsapp")
       )
     )
     .orderBy(desc(interactions.occurredAt))
     .limit(limit)
     .all()
-    .map((r) => bodyFromMeta(r.meta) ?? (r.title as string));
+    .map((r) => bodyForPrompt(r.meta) ?? (r.title as string));
 }
 
 /** System-prompt fragment for anything that writes as the owner. */

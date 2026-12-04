@@ -91,6 +91,12 @@ export type GmailMessageMeta = {
   subject: string | null;
   /** Mass mail, per isBulkMail: skipped by the sync, never a touch. */
   bulk: boolean;
+  /**
+   * A draft, or something in Spam or Trash: listed by Gmail like any
+   * message, but never sent to or received from anyone. An abandoned
+   * draft must not read as "you emailed them".
+   */
+  unsent: boolean;
 };
 
 /**
@@ -107,9 +113,12 @@ export function isBulkMail(headers: Map<string, string>): boolean {
   return precedence === "bulk" || precedence === "list" || precedence === "junk";
 }
 
+const NOT_MAIL_LABELS = new Set(["DRAFT", "SPAM", "TRASH"]);
+
 type RawMessage = {
   id?: string;
   threadId?: string;
+  labelIds?: unknown;
   internalDate?: string;
   payload?: { headers?: { name?: string; value?: string }[] };
 };
@@ -132,6 +141,7 @@ export function parseMessageMeta(raw: unknown): GmailMessageMeta | null {
     cc: splitAddressList(headers.get("cc")),
     subject: headers.get("subject") ?? null,
     bulk: isBulkMail(headers),
+    unsent: Array.isArray(m.labelIds) && m.labelIds.some((l) => typeof l === "string" && NOT_MAIL_LABELS.has(l)),
   };
 }
 

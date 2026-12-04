@@ -76,7 +76,10 @@ export function ensureResurfacePicks(now: number, timezone: string): number {
   const picks = pickResurface(candidates(), now, resurfacePerDay());
   if (picks.length > 0) {
     db.update(contacts)
-      .set({ resurfacedAt: now })
+      // A person waved away once comes round again after the cooldown: the
+      // old "not now" is cleared when they are picked, or they would use
+      // up a pick every day and never be shown.
+      .set({ resurfacedAt: now, resurfaceDismissedAt: null })
       .where(inArray(contacts.id, picks.map((p) => p.id)))
       .run();
   }

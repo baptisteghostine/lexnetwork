@@ -1,5 +1,5 @@
 import { awaitingReply, countOpenDrafts, type AwaitingReply } from "@/server/outreach-core";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import {
@@ -288,13 +288,28 @@ export function getTodayData(now: number): TodayData {
     timezone,
     Date.UTC(local.year, local.month - 1, local.day + 1)
   );
+  const todayAsUtcDate = Date.UTC(local.year, local.month - 1, local.day);
   const agenda: AgendaItem[] = db
     .select()
     .from(calendarEvents)
     .where(
-      and(
-        sql`${calendarEvents.startsAt} < ${dayEnd}`,
-        sql`COALESCE(${calendarEvents.endsAt}, ${calendarEvents.startsAt}) >= ${dayStart}`
+      // An all-day event is stored as UTC midnights of its calendar
+      // dates, end exclusive: it belongs to today when today's *date*
+      // falls inside, whatever the owner's zone — compared as instants it
+      // showed on two days, and which two depended on where they live. A
+      // timed event belongs to today when it overlaps the local day; one
+      // that ended exactly at midnight was yesterday's.
+      or(
+        and(
+          eq(calendarEvents.allDay, true),
+          sql`${calendarEvents.startsAt} <= ${todayAsUtcDate}`,
+          sql`COALESCE(${calendarEvents.endsAt}, ${calendarEvents.startsAt} + 86400000) > ${todayAsUtcDate}`
+        ),
+        and(
+          eq(calendarEvents.allDay, false),
+          sql`${calendarEvents.startsAt} < ${dayEnd}`,
+          sql`CASE WHEN ${calendarEvents.endsAt} IS NULL THEN ${calendarEvents.startsAt} >= ${dayStart} ELSE ${calendarEvents.endsAt} > ${dayStart} END`
+        )
       )
     )
     .orderBy(asc(calendarEvents.startsAt))

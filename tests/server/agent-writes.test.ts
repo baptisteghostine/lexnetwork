@@ -1013,6 +1013,7 @@ describe("Rolo's own Gmail sync after the agent", () => {
       cc: [],
       subject: "LBS student — 15 minutes?",
       bulk: false,
+      unsent: false,
       ...over,
     });
     const run = (m: ReturnType<typeof meta>) => processMessages([m], ["me@lbs.test"], stats, new Map(), new Set(), []);

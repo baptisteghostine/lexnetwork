@@ -189,6 +189,13 @@ export async function deleteReminderAction(id: number): Promise<void> {
         .run();
     }
     db.delete(reminders).where(eq(reminders.id, id)).run();
+    // One occurrence of a repeating reminder, deleted before it fired:
+    // "not this one". The rule carries on with the one after it —
+    // without this nothing else was ever created and the rule sat there
+    // silent with a stale date.
+    if (r.rrule === null && r.seriesId !== null && r.firedAt === null && r.completedAt === null) {
+      materializeNext(r.seriesId, Math.max(r.dueAt, Date.now()));
+    }
   });
   revalidateReminderViews(r.contactId);
 }

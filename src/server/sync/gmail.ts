@@ -60,6 +60,8 @@ export type GmailSyncStats = {
   messagesSeen: number;
   /** Mass mail set aside (isBulkMail): newsletters, receipts, list mail. */
   bulkSkipped: number;
+  /** Drafts and mail in Spam or Trash: never sent or received. */
+  unsentSkipped?: number;
   interactionsAdded: number;
   contactsTouched: number;
   backfillDone: boolean;
@@ -250,6 +252,22 @@ export function processMessages(
     // a touch on a contact's timeline nor a sighting for "People you met".
     if (meta.bulk) {
       stats.bulkSkipped++;
+      continue;
+    }
+    // A draft, spam, trash: nobody was written to. A row an earlier sync
+    // stored for this very message — before drafts were told apart, or
+    // while it was still in the inbox — is taken back with its touch.
+    if (meta.unsent) {
+      stats.unsentSkipped = (stats.unsentSkipped ?? 0) + 1;
+      const stale = db
+        .select({ id: interactions.id, contactId: interactions.contactId })
+        .from(interactions)
+        .where(and(eq(interactions.source, "gmail"), eq(interactions.sourceKey, meta.id)))
+        .all();
+      if (stale.length > 0) {
+        db.delete(interactions).where(inArray(interactions.id, stale.map((r) => r.id))).run();
+        for (const r of stale) touched.add(r.contactId);
+      }
       continue;
     }
     const { direction, counterparts } = resolveDirection(meta, myAddresses);

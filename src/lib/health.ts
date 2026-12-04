@@ -41,6 +41,9 @@ export const JOB_LABELS: Record<string, string> = {
   ai_enrich: "Profile cards",
 };
 
+/** Jobs whose usual failure is the mail account. */
+const MAIL_JOBS = new Set(["digest", "network_updates", "meeting_prep"]);
+
 /**
  * Per kind, the newest terminal row decides: dead → failing, success →
  * fine. A dead row that a later success has already superseded is history,
@@ -113,7 +116,9 @@ export function buildHealthIssues(input: {
     issues.push({
       id: `job:${f.kind}`,
       message: `${JOB_LABELS[f.kind]} is failing${detail ? `: ${detail}` : "."}`,
-      href: "/settings?tab=integrations",
+      // The fix is where the thing is set up: mail under Notifications,
+      // everything else under Integrations.
+      href: MAIL_JOBS.has(f.kind) ? "/settings?tab=notifications" : "/settings?tab=integrations",
     });
   }
   if (input.agentRunOverdue) {

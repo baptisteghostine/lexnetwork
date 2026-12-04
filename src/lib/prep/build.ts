@@ -9,7 +9,7 @@
 // anyone going looking for it.
 
 import { DAY_MS } from "@/lib/cadence/engine";
-import { bodyFromMeta } from "@/lib/imports/linkedin";
+import { bodyForPrompt } from "@/lib/imports/linkedin";
 
 export type PrepInteraction = {
   kind: string;
@@ -126,7 +126,8 @@ export function ago(ts: number, now: number): string {
  * where the whole exchange is the point. UI rows keep the snippet.
  */
 export function interactionLabelFull(i: PrepInteraction, max = 400): string {
-  const body = bodyFromMeta(i.meta);
+  // Never a WhatsApp transcript: these labels go into prompts.
+  const body = bodyForPrompt(i.meta);
   if (!body) return interactionLabel(i);
   const text = body.replace(/\s+/g, " ").trim();
   const clipped = text.length > max ? `${text.slice(0, max)}…` : text;

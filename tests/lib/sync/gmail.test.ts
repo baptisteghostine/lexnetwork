@@ -125,6 +125,7 @@ describe("resolveDirection", () => {
     internalDate: 0,
     subject: null,
     bulk: false,
+    unsent: false,
   };
 
   it("outbound when I sent it; counterparts are the recipients minus me", () => {

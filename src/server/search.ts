@@ -45,9 +45,14 @@ function contactCandidateIds(query: string, includeArchived: boolean): Set<numbe
   if (match !== null) {
     try {
       const rows = db.all<{ id: number }>(
+        // Best first. Without an order the first 80 rows in table order
+        // were taken, and a query like "santana" — which also matches its
+        // prefix "san" — never reached the one Santana among 120 people
+        // at "Santander".
         sql`SELECT rowid AS id FROM contacts_fts
             WHERE contacts_fts MATCH ${match}
               AND rowid IN ${pool}
+            ORDER BY rank
             LIMIT 80`
       );
       for (const r of rows) ids.add(r.id);
