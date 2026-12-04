@@ -478,3 +478,64 @@ describe("P18 / I12 — things that went stale", () => {
     expect(search.searchContacts("Costa").map((h) => h.id)).toContain(ana);
   });
 });
+
+// ---------- export and restore ----------
+
+describe("I6 — an export that is downloading", () => {
+  it("does not stop the app from saving, and is one moment in time", async () => {
+    const client = await import("@/db/client");
+    const build = await import("@/lib/export/build");
+    for (let i = 0; i < 5; i++) contact(`Person ${i}`);
+    const snapshot = client.openReadSnapshot();
+    try {
+      const chunks = build.tableJsonChunks(snapshot.db, "contacts");
+      chunks.next(); // "["
+      chunks.next(); // the first row: a cursor is now open
+      // On the app's own connection this threw "This database connection is busy executing a query".
+      expect(() => contact("Added during the download")).not.toThrow();
+      const rest = [...chunks].join("");
+      expect(rest).not.toContain("Added during the download");
+      expect(rest).toContain("Person 4");
+    } finally {
+      snapshot.close();
+    }
+    expect(one<{ n: number }>("SELECT count(*) AS n FROM contacts").n).toBe(6);
+  });
+});
+
+describe("I17 — an export can be put back", () => {
+  it("into an empty Rolo only, keeping that Rolo's own password, and says why not otherwise", async () => {
+    const build = await import("@/lib/export/build");
+    const ana = contact("Ana Silva");
+    ins("contact_emails", { contact_id: ana, email: "ana@example.com", email_normalized: "ana@example.com", priority: 0, source: "user", created_at: 1 });
+    setting("timezone", "Europe/London");
+    setting("auth.password_hash", "the-old-instance");
+    const files = build.listExportTables(rawDb).map((table) => ({ table, json: [...build.tableJsonChunks(rawDb, table)].join("") }));
+    // The export never carries the password.
+    expect(files.find((f) => f.table === "settings")!.json).not.toContain("the-old-instance");
+
+    // Into a Rolo that already has people: refused, in words.
+    expect(build.planRestore(rawDb, files)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/already has data \(contact_emails, contacts.*fresh data folder/),
+    });
+    // From a newer version: refused.
+    expect(build.planRestore(rawDb, [{ table: "contacts", json: '[{"id":1,"hologram":"x"}]' }])).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/newer version of Rolo/),
+    });
+    expect(build.planRestore(rawDb, [{ table: "contacts", json: "{oops" }]).ok).toBe(false);
+
+    // Into an empty one that has chosen its own password already.
+    rawDb.pragma("foreign_keys = OFF");
+    for (const t of build.listExportTables(rawDb)) rawDb.prepare(`DELETE FROM "${t}"`).run();
+    rawDb.pragma("foreign_keys = ON");
+    setting("auth.password_hash", "the-new-instance");
+    expect(build.planRestore(rawDb, files).ok).toBe(true);
+    for (const f of files) build.restoreTableJson(rawDb, f.table, f.json, { keepExisting: build.INSTANCE_TABLES.has(f.table) });
+    expect(rows("SELECT display_name FROM contacts")).toEqual([{ display_name: "Ana Silva" }]);
+    expect(rows("SELECT email FROM contact_emails")).toEqual([{ email: "ana@example.com" }]);
+    expect(one<{ value: string }>("SELECT value FROM settings WHERE key = 'timezone'").value).toBe(JSON.stringify("Europe/London"));
+    expect(one<{ value: string }>("SELECT value FROM settings WHERE key = 'auth.password_hash'").value).toContain("the-new-instance");
+  });
+});

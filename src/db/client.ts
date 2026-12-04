@@ -86,4 +86,32 @@ export const db: Db = lazy(() => opened().db);
 // For compiled dynamic SQL (filter engine) — same single connection.
 export const rawDb: Database.Database = lazy(() => opened().raw);
 
+/**
+ * A second, read-only connection holding one unchanging view of the
+ * database, for work that reads for a long time — the export, which is
+ * streamed for as long as the download takes. On the main connection an
+ * open cursor makes every write fail ("busy executing a query"), so the
+ * whole app stopped saving while an export was downloading; and what it
+ * read was not one moment in time. In WAL mode a reader on its own
+ * connection blocks nobody and sees exactly the moment it began.
+ * The caller must `close()` it.
+ */
+export function openReadSnapshot(): { db: Database.Database; close: () => void } {
+  opened(); // the file exists and is in WAL mode
+  const snapshot = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+  snapshot.pragma("busy_timeout = 5000");
+  snapshot.exec("BEGIN");
+  // The view is fixed at the first read, not at BEGIN.
+  snapshot.prepare("SELECT count(*) FROM sqlite_master").get();
+  let closed = false;
+  return {
+    db: snapshot,
+    close: () => {
+      if (closed) return;
+      closed = true;
+      snapshot.close();
+    },
+  };
+}
+
 export { DATA_DIR, DB_PATH };

@@ -79,28 +79,84 @@ export function exportableSetting(row: { key: string; value: string }): { key: s
 export function restoreTableJson(
   db: Database,
   table: string,
-  json: string
+  json: string,
+  opts: { keepExisting?: boolean } = {}
 ): number {
   if (SKIP_TABLE.test(table)) throw new Error(`refusing to restore ${table}`);
   const rows = JSON.parse(json) as Record<string, unknown>[];
   if (!Array.isArray(rows)) throw new Error(`${table}.json is not an array`);
   if (rows.length === 0) return 0;
+  // `keepExisting`: a row the instance already has (its own password, a
+  // job it scheduled at boot) stays; only what is missing is added.
+  const verb = opts.keepExisting ? "INSERT OR IGNORE" : "INSERT";
+  let written = 0;
   db.pragma("foreign_keys = OFF");
   try {
     const run = db.transaction(() => {
       for (const row of rows) {
         const cols = Object.keys(row);
-        db.prepare(
-          `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(",")})
+        written += db
+          .prepare(
+            `${verb} INTO "${table}" (${cols.map((c) => `"${c}"`).join(",")})
            VALUES (${cols.map((c) => `@${c}`).join(",")})`
-        ).run(row);
+          )
+          .run(row).changes;
       }
     });
     run();
   } finally {
     db.pragma("foreign_keys = ON");
   }
-  return rows.length;
+  return written;
+}
+
+/** Tables a brand-new instance fills by itself; a restore adds to them. */
+export const INSTANCE_TABLES = new Set(["settings", "jobs", "sync_runs"]);
+
+export type RestorePlan =
+  | { ok: true; tables: string[] }
+  | { ok: false; reason: string };
+
+/**
+ * Can this export go into this database? Only into an empty one (the
+ * restore is "put everything back", never a merge), and only when every
+ * table and column in the file exists here — an export from a newer Rolo
+ * cannot go into an older one.
+ */
+export function planRestore(
+  db: Database,
+  files: { table: string; json: string }[]
+): RestorePlan {
+  const known = new Set(listExportTables(db));
+  const occupied: string[] = [];
+  for (const { table, json } of files) {
+    if (!known.has(table)) {
+      return { ok: false, reason: `This export has a table this version of Rolo does not know ("${table}"). Update Rolo first, then restore.` };
+    }
+    let rows: unknown;
+    try {
+      rows = JSON.parse(json);
+    } catch {
+      return { ok: false, reason: `tables/${table}.json cannot be read — the export file is damaged.` };
+    }
+    if (!Array.isArray(rows)) return { ok: false, reason: `tables/${table}.json cannot be read — the export file is damaged.` };
+    const columns = new Set(
+      (db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]).map((c) => c.name)
+    );
+    const first = rows[0] as Record<string, unknown> | undefined;
+    const unknown = first ? Object.keys(first).filter((c) => !columns.has(c)) : [];
+    if (unknown.length > 0) {
+      return { ok: false, reason: `This export was made by a newer version of Rolo (${table} has "${unknown[0]}", which this version does not). Update Rolo first, then restore.` };
+    }
+    if (!INSTANCE_TABLES.has(table) && rows.length > 0 && tableRowCount(db, table) > 0) occupied.push(table);
+  }
+  if (occupied.length > 0) {
+    return {
+      ok: false,
+      reason: `This Rolo already has data (${occupied.slice(0, 4).join(", ")}${occupied.length > 4 ? ", …" : ""}). A restore only goes into an empty one: start with a fresh data folder.`,
+    };
+  }
+  return { ok: true, tables: files.map((f) => f.table) };
 }
 
 // ---------------------------------------------------------------------------

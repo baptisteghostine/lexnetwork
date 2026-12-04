@@ -15,7 +15,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
     "check": "npm run lint && npm run typecheck && npm run test",
-    "reset-password": "tsx scripts/reset-password.ts"
+    "reset-password": "tsx scripts/reset-password.ts",
+    "restore-export": "tsx scripts/restore-export.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

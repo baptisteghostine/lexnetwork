@@ -140,12 +140,20 @@ const CHILD_TABLES: { name: string; conflictSql: string | null }[] = [
   { name: "work_history", conflictSql: null },
   { name: "education", conflictSql: null },
   { name: "reminders", conflictSql: null },
+  // Tag suggestions waiting for the owner's answer follow the person.
+  { name: "ai_suggestions", conflictSql: null },
   {
     name: "custom_field_values",
     conflictSql: `SELECT l.id FROM custom_field_values l WHERE l.contact_id = @loser AND EXISTS (
       SELECT 1 FROM custom_field_values w WHERE w.contact_id = @winner AND w.custom_field_id = l.custom_field_id)`,
   },
 ];
+
+// Tables that point at a contact but outlive it (`ON DELETE SET NULL`).
+// Left alone, a merge would blank them: an agent's call would no longer
+// say who it was about, and a "people you might add" suggestion already
+// answered for the loser would reopen for someone who is now a contact.
+const SOFT_TABLES = ["agent_calls", "contact_suggestions"] as const;
 
 type Repointed = {
   moved: Record<string, number[]>;
@@ -213,6 +221,12 @@ function snapshotLoser(db: Database, loserId: number): Snapshot {
     "SELECT * FROM duplicate_candidates WHERE contact_a_id = @loser OR contact_b_id = @loser",
     { loser: loserId }
   );
+  // The AI profile card is keyed by the contact's id with no foreign key.
+  children.ai_annotations = selectAll(
+    db,
+    "SELECT * FROM ai_annotations WHERE kind = 'contact_profile' AND subject_id = @loser",
+    { loser: loserId }
+  );
   return { loser, children };
 }
 
@@ -251,6 +265,12 @@ function repointChildren(
       ).run(winnerId, ...movable);
     }
     repointed.moved[t.name] = movable;
+  }
+
+  for (const table of SOFT_TABLES) {
+    const ids = selectAll(db, `SELECT id FROM ${table} WHERE contact_id = @loser`, params).map((r) => r.id as number);
+    if (ids.length > 0) db.prepare(`UPDATE ${table} SET contact_id = @winner WHERE contact_id = @loser`).run(params);
+    repointed.moved[table] = ids;
   }
 
   // contact_tags / group_members: composite PKs — move by key.
@@ -545,7 +565,8 @@ export function mergeContacts(
     // them are in the snapshot for undo.
     db.prepare("DELETE FROM contacts WHERE id = ?").run(loserId);
     // The loser's AI profile card describes a row that no longer exists;
-    // its id will be handed to the next contact, so the card goes too.
+    // its id will be handed to the next contact, so the card goes too
+    // (it is in the snapshot, and an undo brings it back).
     db.prepare("DELETE FROM ai_annotations WHERE kind = 'contact_profile' AND subject_id = ?").run(
       loserId
     );
@@ -595,7 +616,28 @@ const CONFLICT_COLUMNS = [
   "cadence_assigned_at",
 ] as const;
 
-export type UndoResult = { ok: true } | { ok: false; reason: string };
+/** What the owner calls those columns. */
+const CONFLICT_LABELS: Record<(typeof CONFLICT_COLUMNS)[number], string> = {
+  first_name: "name",
+  last_name: "name",
+  title: "title",
+  company: "company",
+  location: "location",
+  location_lat: "location",
+  location_lng: "location",
+  bio: "bio",
+  description_md: "description",
+  birthday_month: "birthday",
+  birthday_day: "birthday",
+  birthday_year: "birthday",
+  photo_path: "photo",
+  cadence_days: "keep-in-touch rhythm",
+  cadence_assigned_at: "keep-in-touch rhythm",
+};
+
+export type UndoResult =
+  | { ok: true; restoredContactId: number }
+  | { ok: false; reason: string };
 
 function insertRow(db: Database, table: string, row: Row): void {
   const cols = Object.keys(row);
@@ -612,6 +654,8 @@ function insertRow(db: Database, table: string, row: Row): void {
  * pruned). SCHEMA.md: "the undo path must verify referents still exist" —
  * an FK failure means the referent is gone by the owner's own hand, so
  * the orphaned assignment is skipped rather than crashing the whole undo.
+ * A uniqueness failure means the same fact was recorded again since (the
+ * address re-added, the pair re-suggested): what is there now stands.
  * SQLite rolls back only the failed statement, not the transaction.
  */
 function insertRowIfReferentsExist(
@@ -623,14 +667,32 @@ function insertRowIfReferentsExist(
     insertRow(db, table, row);
     return true;
   } catch (err) {
+    const code = err instanceof Error ? (err as { code?: string }).code : undefined;
     if (
-      err instanceof Error &&
-      (err as { code?: string }).code === "SQLITE_CONSTRAINT_FOREIGNKEY"
+      code === "SQLITE_CONSTRAINT_FOREIGNKEY" ||
+      code === "SQLITE_CONSTRAINT_UNIQUE" ||
+      code === "SQLITE_CONSTRAINT_PRIMARYKEY"
     ) {
       return false;
     }
     throw err;
   }
+}
+
+/**
+ * Put back a row that was deleted with the loser. Its old id may have
+ * been handed to another row since (no table uses AUTOINCREMENT) — the
+ * row is then restored under a new id rather than left out.
+ */
+function reinsertDeleted(db: Database, table: string, row: Row): void {
+  const taken = db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(row.id);
+  if (!taken) {
+    insertRowIfReferentsExist(db, table, row);
+    return;
+  }
+  const rest: Row = { ...row };
+  delete rest.id;
+  insertRowIfReferentsExist(db, table, rest);
 }
 
 export function undoMerge(
@@ -662,25 +724,38 @@ export function undoMerge(
         "The merged contact no longer exists (deleted or merged again) — this merge can't be undone.",
     };
   }
-  if (contactRow(db, loserId)) {
-    return {
-      ok: false,
-      reason: "A contact already occupies the restored contact's id.",
-    };
-  }
   const changed = CONFLICT_COLUMNS.filter(
     (col) => winnerNow[col] !== payload.winnerAfter[col]
   );
   if (changed.length > 0) {
     return {
       ok: false,
-      reason: `The merged contact was edited since (${changed.join(", ")}) — undoing would overwrite those edits.`,
+      reason: `${String(winnerNow.display_name ?? "The merged contact")} was edited after the merge (${changed
+        .map((c) => CONFLICT_LABELS[c])
+        .filter((label, i, all) => all.indexOf(label) === i)
+        .join(", ")}). Undoing would throw those edits away, so it is no longer possible.`,
     };
   }
 
-  const run = db.transaction((): void => {
-    // 1. The loser comes back, byte-identical.
-    insertRow(db, "contacts", snapshot.loser);
+  const run = db.transaction((): number => {
+    // The loser's old id may belong to someone created since: ids are
+    // handed out again. The person then comes back under a new id, and
+    // everything of theirs is pointed at it.
+    const restoredId = contactRow(db, loserId)
+      ? ((db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM contacts").get() as { id: number }).id)
+      : loserId;
+    const own = (row: Row): Row => ({ ...row, contact_id: restoredId });
+    // Pairs are stored smaller id first — except a directed relationship,
+    // whose order is its meaning and is kept.
+    const pair = (row: Row, ordered: boolean): Row => {
+      let a = row.contact_a_id === loserId ? restoredId : (row.contact_a_id as number);
+      let b = row.contact_b_id === loserId ? restoredId : (row.contact_b_id as number);
+      if (!ordered && a > b) [a, b] = [b, a];
+      return { ...row, contact_a_id: a, contact_b_id: b };
+    };
+
+    // 1. The loser comes back as it was.
+    insertRow(db, "contacts", { ...snapshot.loser, id: restoredId });
 
     // 2. Moved id-keyed rows repoint back; cascade-deleted ones reinsert.
     for (const t of CHILD_TABLES) {
@@ -688,22 +763,25 @@ export function undoMerge(
       for (const row of snapshot.children[t.name] ?? []) {
         const id = row.id as number;
         if (movedIds.has(id)) {
+          // Still the row that was moved, still where the merge put it?
+          // Anything else was deleted or re-filed by the owner since.
           const still = db
             .prepare(`SELECT contact_id FROM ${t.name} WHERE id = ?`)
             .get(id) as Row | undefined;
           if (still && still.contact_id === winnerId) {
             db.prepare(
               `UPDATE ${t.name} SET contact_id = ? WHERE id = ?`
-            ).run(loserId, id);
-            continue;
+            ).run(restoredId, id);
           }
+          continue;
         }
-        if (
-          !db.prepare(`SELECT 1 FROM ${t.name} WHERE id = ?`).get(id)
-        ) {
-          insertRowIfReferentsExist(db, t.name, row);
-        }
+        reinsertDeleted(db, t.name, own(row));
       }
+    }
+    for (const table of SOFT_TABLES) {
+      const ids = repointed.moved[table] ?? [];
+      const back = db.prepare(`UPDATE ${table} SET contact_id = ? WHERE id = ? AND contact_id = ?`);
+      for (const id of ids) back.run(restoredId, id, winnerId);
     }
 
     // 3. Composite-key tables.
@@ -713,7 +791,7 @@ export function undoMerge(
           "DELETE FROM contact_tags WHERE contact_id = ? AND tag_id = ?"
         ).run(winnerId, row.tag_id);
       }
-      insertRowIfReferentsExist(db, "contact_tags", row);
+      insertRowIfReferentsExist(db, "contact_tags", own(row));
     }
     for (const row of snapshot.children.group_members ?? []) {
       if (repointed.movedGroupIds.includes(row.group_id as number)) {
@@ -721,7 +799,7 @@ export function undoMerge(
           "DELETE FROM group_members WHERE contact_id = ? AND group_id = ?"
         ).run(winnerId, row.group_id);
       }
-      insertRowIfReferentsExist(db, "group_members", row);
+      insertRowIfReferentsExist(db, "group_members", own(row));
     }
     for (const row of snapshot.children.contact_field_sources ?? []) {
       if (repointed.movedFieldSourceFields.includes(row.field as string)) {
@@ -729,7 +807,7 @@ export function undoMerge(
           "DELETE FROM contact_field_sources WHERE contact_id = ? AND field = ?"
         ).run(winnerId, row.field);
       }
-      insertRowIfReferentsExist(db, "contact_field_sources", row);
+      insertRowIfReferentsExist(db, "contact_field_sources", own(row));
     }
     for (const row of repointed.replacedFieldSources) {
       insertRowIfReferentsExist(db, "contact_field_sources", row);
@@ -739,43 +817,51 @@ export function undoMerge(
     //    cascade-killed ones reinsert.
     for (const row of snapshot.children.contact_relationships ?? []) {
       const id = row.id as number;
+      const restored = pair(row, row.directed === 1);
       if (repointed.movedRelationshipIds.includes(id)) {
         db.prepare(
           "UPDATE contact_relationships SET contact_a_id = ?, contact_b_id = ? WHERE id = ?"
-        ).run(row.contact_a_id, row.contact_b_id, id);
-      } else if (
-        !db.prepare("SELECT 1 FROM contact_relationships WHERE id = ?").get(id)
-      ) {
-        insertRowIfReferentsExist(db, "contact_relationships", row);
+        ).run(restored.contact_a_id, restored.contact_b_id, id);
+      } else {
+        reinsertDeleted(db, "contact_relationships", restored);
       }
     }
 
     // 5. The dedupe queue rows that died with the loser (including the
     //    open winner/loser pair) come back as they were.
     for (const row of snapshot.children.duplicate_candidates ?? []) {
-      if (
-        !db
-          .prepare("SELECT 1 FROM duplicate_candidates WHERE id = ?")
-          .get(row.id)
-      ) {
-        insertRowIfReferentsExist(db, "duplicate_candidates", row);
-      }
+      reinsertDeleted(db, "duplicate_candidates", pair(row, false));
     }
 
-    // 6. The winner returns to its pre-merge row, then derived columns
-    //    recompute against what actually remains attached.
-    const cols = Object.keys(payload.winnerBefore).filter((c) => c !== "id");
-    db.prepare(
-      `UPDATE contacts SET ${cols.map((c) => `${c} = @${c}`).join(", ")} WHERE id = @id`
-    ).run(payload.winnerBefore);
+    // The loser's AI profile card, unless a newer one was written.
+    for (const row of snapshot.children.ai_annotations ?? []) {
+      reinsertDeleted(db, "ai_annotations", { ...row, subject_id: restoredId });
+    }
+
+    // 6. The winner gets back what the merge changed — and only that. A
+    //    column the merge left alone, or one the owner has changed since
+    //    (a star, an archive, a snooze), keeps what it holds now. Derived
+    //    columns then recompute against what actually remains attached.
+    const cols = Object.keys(payload.winnerBefore).filter(
+      (c) =>
+        c !== "id" &&
+        c in winnerNow &&
+        payload.winnerBefore[c] !== payload.winnerAfter[c] &&
+        winnerNow[c] === payload.winnerAfter[c]
+    );
+    if (cols.length > 0) {
+      db.prepare(
+        `UPDATE contacts SET ${cols.map((c) => `${c} = @${c}`).join(", ")} WHERE id = @id`
+      ).run({ id: winnerId, ...Object.fromEntries(cols.map((c) => [c, payload.winnerBefore[c] ?? null])) });
+    }
     recomputeDerived(db, winnerId, now);
-    recomputeDerived(db, loserId, now);
+    recomputeDerived(db, restoredId, now);
 
     db.prepare("UPDATE merge_log SET undone_at = ? WHERE id = ?").run(
       now,
       logId
     );
+    return restoredId;
   });
-  run();
-  return { ok: true };
+  return { ok: true, restoredContactId: run() };
 }

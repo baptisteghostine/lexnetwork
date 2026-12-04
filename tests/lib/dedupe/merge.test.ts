@@ -254,7 +254,7 @@ describe("undoMerge", () => {
       now: NOW,
     });
     const result = undoMerge(db, logId, NOW + 1000);
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, restoredContactId: ids.loser });
 
     const PROFILE = [
       "first_name",
@@ -339,7 +339,7 @@ describe("undoMerge", () => {
        VALUES (?, 'manual', ?, 'user', 1, ?)`
     ).run(ids.winner, NOW + 500, NOW + 500);
 
-    expect(undoMerge(db, logId, NOW + 1000)).toEqual({ ok: true });
+    expect(undoMerge(db, logId, NOW + 1000)).toEqual({ ok: true, restoredContactId: ids.loser });
     // The new interaction stays with the winner.
     expect(
       count("SELECT COUNT(*) n FROM interactions WHERE contact_id=?", ids.winner)
@@ -474,5 +474,160 @@ describe("merging a contact that has a WhatsApp chat linked", () => {
       { contactId: ids.loser, waId: "33612345678", messages: 1 },
     ]);
     expect(db.prepare("SELECT count(*) AS n FROM contacts WHERE id IN (?, ?)").get(ids.winner, ids.loser)).toEqual({ n: 2 });
+  });
+});
+
+// Pre-launch audit, I4: tables added after the merge engine was written.
+describe("what a merge must not lose", () => {
+  function seedNewerTables(): { suggestion: number; call: number; lead: number } {
+    const suggestion = Number(
+      db
+        .prepare(
+          `INSERT INTO ai_suggestions (kind, contact_id, payload_json, status, created_at)
+           VALUES ('tag', ?, '{"tagName":"mathematician"}', 'pending', ?)`
+        )
+        .run(ids.loser, NOW).lastInsertRowid
+    );
+    const call = Number(
+      db
+        .prepare(
+          `INSERT INTO agent_calls (tool, args_json, status, summary, contact_id, created_at)
+           VALUES ('log_interaction', '{}', 'success', 'Logged an email to Kate Johnson', ?, ?)`
+        )
+        .run(ids.loser, NOW).lastInsertRowid
+    );
+    const lead = Number(
+      db
+        .prepare(
+          `INSERT INTO contact_suggestions (email_normalized, email, source, first_seen_at, last_seen_at, contact_id, created_at, updated_at)
+           VALUES ('kate@naca.gov', 'kate@naca.gov', 'gmail', ?, ?, ?, ?, ?)`
+        )
+        .run(NOW, NOW, ids.loser, NOW, NOW).lastInsertRowid
+    );
+    return { suggestion, call, lead };
+  }
+  const owner = (table: string, id: number) =>
+    (db.prepare(`SELECT contact_id FROM ${table} WHERE id = ?`).get(id) as { contact_id: number | null } | undefined)
+      ?.contact_id;
+
+  it("a waiting tag suggestion, an agent's call and an answered 'someone to add' follow the person — and go back on undo", () => {
+    const seeded = seedNewerTables();
+    const { logId } = mergeContacts(db, { winnerId: ids.winner, loserId: ids.loser, now: NOW });
+    // Before the fix: the suggestion was deleted, the other two blanked —
+    // and the answered lead reopened for someone who is now a contact.
+    expect(owner("ai_suggestions", seeded.suggestion)).toBe(ids.winner);
+    expect(owner("agent_calls", seeded.call)).toBe(ids.winner);
+    expect(owner("contact_suggestions", seeded.lead)).toBe(ids.winner);
+
+    expect(undoMerge(db, logId, NOW + 1000)).toEqual({ ok: true, restoredContactId: ids.loser });
+    expect(owner("ai_suggestions", seeded.suggestion)).toBe(ids.loser);
+    expect(owner("agent_calls", seeded.call)).toBe(ids.loser);
+    expect(owner("contact_suggestions", seeded.lead)).toBe(ids.loser);
+  });
+
+  it("undo brings back the loser's profile card, unless a newer one was written", () => {
+    db.prepare(
+      "INSERT INTO ai_annotations (kind, subject_id, payload_json, model, created_at, updated_at) VALUES ('contact_profile', ?, '{\"summary\":\"Kate\"}', 'fake', ?, ?)"
+    ).run(ids.loser, NOW, NOW);
+    const { logId } = mergeContacts(db, { winnerId: ids.winner, loserId: ids.loser, now: NOW });
+    expect(undoMerge(db, logId, NOW + 1000).ok).toBe(true);
+    expect(
+      db.prepare("SELECT payload_json FROM ai_annotations WHERE kind = 'contact_profile' AND subject_id = ?").get(ids.loser)
+    ).toEqual({ payload_json: '{"summary":"Kate"}' });
+  });
+
+  it("undo gives the winner back only what the merge changed", () => {
+    const { logId } = mergeContacts(db, { winnerId: ids.winner, loserId: ids.loser, now: NOW });
+    // The merge filled the title and the rhythm from the loser and carried its star.
+    expect(db.prepare("SELECT title, starred FROM contacts WHERE id = ?").get(ids.winner)).toEqual({
+      title: "Research Mathematician",
+      starred: 1,
+    });
+    // Since then the owner archived the merged contact — nothing the merge touched.
+    db.prepare("UPDATE contacts SET archived_at = ? WHERE id = ?").run(NOW + 500, ids.winner);
+    expect(undoMerge(db, logId, NOW + 1000).ok).toBe(true);
+    const winner = db.prepare("SELECT title, starred, archived_at, cadence_days FROM contacts WHERE id = ?").get(ids.winner);
+    // Before the fix the whole pre-merge row was written back, un-archiving them.
+    expect(winner).toEqual({ title: null, starred: 0, archived_at: NOW + 500, cadence_days: null });
+  });
+
+  it("says in plain words why an undo is no longer possible", () => {
+    const { logId } = mergeContacts(db, { winnerId: ids.winner, loserId: ids.loser, now: NOW });
+    db.prepare("UPDATE contacts SET first_name = 'Kathy', last_name = 'J', company = 'Langley' WHERE id = ?").run(ids.winner);
+    const result = undoMerge(db, logId, NOW + 1000);
+    expect(result).toEqual({
+      ok: false,
+      reason:
+        "Katherine Johnson was edited after the merge (name, company). Undoing would throw those edits away, so it is no longer possible.",
+    });
+  });
+});
+
+// Pre-launch audit, I5: no table uses AUTOINCREMENT, so the id of a merged-
+// away contact — usually the newest, just imported — goes to the next
+// contact created. Undo used to refuse from then on.
+describe("undo after the loser's id was handed to someone else", () => {
+  it("brings the person back under a new id, with everything of theirs, and leaves the newcomer alone", () => {
+    const dup = insertContact({ first_name: "Kat", last_name: "Johnson", display_name: "Kat Johnson", title: "Computer" });
+    const mail = db.prepare(
+      `INSERT INTO contact_emails (contact_id, email, email_normalized, priority, source, created_at) VALUES (?, ?, ?, ?, 'csv', ?)`
+    );
+    mail.run(dup, "kat@home.test", "kat@home.test", 0, NOW); // moves
+    const clash = Number(mail.run(dup, "KJ@nasa.gov", "kj@nasa.gov", 1, NOW).lastInsertRowid); // the winner has it: deleted with the loser
+    const talk = Number(
+      db
+        .prepare(
+          `INSERT INTO interactions (contact_id, kind, occurred_at, source, counts_for_touch, created_at) VALUES (?, 'manual', ?, 'user', 1, ?)`
+        )
+        .run(dup, NOW - 1000, NOW).lastInsertRowid
+    );
+    db.prepare("INSERT INTO contact_tags (contact_id, tag_id, created_at) VALUES (?,?,?)").run(dup, ids.tagLoser, NOW);
+    db.prepare(
+      "INSERT INTO contact_relationships (contact_a_id, contact_b_id, label, directed, created_at) VALUES (?,?,?,0,?)"
+    ).run(ids.other, dup, "friend", NOW);
+    db.prepare(
+      "INSERT INTO contact_relationships (contact_a_id, contact_b_id, label, directed, created_at) VALUES (?,?,?,1,?)"
+    ).run(dup, ids.other, "introduced_by", NOW);
+    db.prepare(
+      "INSERT INTO duplicate_candidates (contact_a_id, contact_b_id, score, reasons_json, status, created_at) VALUES (?,?,?,?, 'open', ?)"
+    ).run(ids.winner, dup, 0.9, '["email_match"]', NOW);
+
+    const { logId } = mergeContacts(db, { winnerId: ids.winner, loserId: dup, now: NOW });
+
+    // Someone new is added and gets the freed ids.
+    const stranger = insertContact({ first_name: "Zed", display_name: "Zed Newcomer" });
+    expect(stranger).toBe(dup);
+    expect(Number(mail.run(stranger, "zed@else.test", "zed@else.test", 0, NOW).lastInsertRowid)).toBe(clash);
+
+    const result = undoMerge(db, logId, NOW + 1000);
+    expect(result.ok).toBe(true);
+    const back = (result as { restoredContactId: number }).restoredContactId;
+    expect(back).not.toBe(dup);
+    expect(db.prepare("SELECT display_name, title FROM contacts WHERE id = ?").get(back)).toEqual({
+      display_name: "Kat Johnson",
+      title: "Computer",
+    });
+    expect(
+      (db.prepare("SELECT email FROM contact_emails WHERE contact_id = ? ORDER BY priority").all(back) as { email: string }[]).map((r) => r.email)
+    ).toEqual(["kat@home.test", "KJ@nasa.gov"]);
+    expect(db.prepare("SELECT contact_id FROM interactions WHERE id = ?").get(talk)).toEqual({ contact_id: back });
+    expect(count("SELECT count(*) AS n FROM contact_tags WHERE contact_id = ? AND tag_id = ?", back, ids.tagLoser)).toBe(1);
+    // An undirected pair is stored smaller id first; a directed one keeps its direction.
+    expect(
+      db.prepare("SELECT contact_a_id AS a, contact_b_id AS b, label FROM contact_relationships WHERE label IN ('friend','introduced_by') ORDER BY label").all()
+    ).toEqual([
+      { a: ids.other, b: back, label: "friend" },
+      { a: back, b: ids.other, label: "introduced_by" },
+    ]);
+    expect(count("SELECT count(*) AS n FROM duplicate_candidates WHERE contact_a_id = ? AND contact_b_id = ?", ids.winner, back)).toBe(1);
+
+    // The newcomer has exactly what they had.
+    expect(db.prepare("SELECT display_name FROM contacts WHERE id = ?").get(stranger)).toEqual({ display_name: "Zed Newcomer" });
+    expect(db.prepare("SELECT email FROM contact_emails WHERE contact_id = ?").all(stranger)).toEqual([{ email: "zed@else.test" }]);
+    expect(count("SELECT count(*) AS n FROM interactions WHERE contact_id = ?", stranger)).toBe(0);
+    expect(count("SELECT count(*) AS n FROM contact_tags WHERE contact_id = ?", stranger)).toBe(0);
+    expect(count("SELECT count(*) AS n FROM contact_relationships WHERE contact_a_id = ? OR contact_b_id = ?", stranger, stranger)).toBe(0);
+    // And the winner no longer carries the loser's things.
+    expect(count("SELECT count(*) AS n FROM contact_emails WHERE contact_id = ? AND email_normalized = 'kat@home.test'", ids.winner)).toBe(0);
   });
 });

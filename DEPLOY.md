@@ -203,7 +203,26 @@ Docker Desktop bind mount is the usual culprit; the named-volume setup
 under "Windows (Docker Desktop)" above avoids it.
 
 There is also the one-click **full export** (Settings → Data): a ZIP with
-a flattened `contacts.csv`, per-table JSON, and all attachments.
+a flattened `contacts.csv`, per-table JSON, and all attachments. It is
+read from a snapshot, so the app keeps working while it downloads and
+the file is one moment in time.
+
+**Putting an export back.** An export restores into an *empty* Rolo —
+a new machine, or a fresh data folder — never on top of existing data:
+
+```bash
+# app stopped; ROLO_DATA_DIR pointing at an empty folder (or an empty ./data)
+npm run restore-export -- /path/to/rolo-export-2026-12-04-09-00.zip
+```
+
+It refuses, and says why, if the folder already holds people or if the
+export was made by a newer version of Rolo. An export deliberately
+leaves out everything that is a key rather than data — the password,
+the extension and connector tokens, the Google client secret, the mail
+password — so afterwards: start Rolo, choose a password on the first
+screen, and reconnect Google in Settings. `secret.key` is not in an
+export either; stored Google tokens encrypted with the old key are
+unreadable on the new machine, which is why Google is reconnected.
 
 ## Connecting Claude (the agent connector)
 

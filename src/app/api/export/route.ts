@@ -4,7 +4,7 @@ import path from "node:path";
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
 import { NextResponse } from "next/server";
 
-import { DATA_DIR, rawDb } from "@/db/client";
+import { DATA_DIR, openReadSnapshot, rawDb } from "@/db/client";
 import { isAuthenticated } from "@/lib/auth";
 import {
   contactsCsvChunks,
@@ -48,11 +48,15 @@ async function* zipChunks(runId: number): AsyncGenerator<Uint8Array> {
     attachmentsIncluded: false,
   };
 
+  // Read from a snapshot on its own connection: the app keeps saving
+  // while the download runs, and the file is one moment in time.
+  const snapshot = openReadSnapshot();
+  const source = snapshot.db;
   try {
     // contacts.csv — the human-readable, re-importable flat view.
     const csv = new ZipDeflate("contacts.csv", { level: 6 });
     zip.add(csv);
-    for (const chunk of contactsCsvChunks(rawDb)) {
+    for (const chunk of contactsCsvChunks(source)) {
       csv.push(strToU8(chunk));
       yield* drain();
     }
@@ -60,20 +64,22 @@ async function* zipChunks(runId: number): AsyncGenerator<Uint8Array> {
     yield* drain();
 
     // tables/*.json — full fidelity, one file per table.
-    for (const table of listExportTables(rawDb)) {
-      const rows = tableRowCount(rawDb, table);
+    for (const table of listExportTables(source)) {
+      const rows = tableRowCount(source, table);
       manifest.tables.push({ name: table, rows });
       stats.tables += 1;
       stats.rows += rows;
       const file = new ZipDeflate(`tables/${table}.json`, { level: 6 });
       zip.add(file);
-      for (const chunk of tableJsonChunks(rawDb, table)) {
+      for (const chunk of tableJsonChunks(source, table)) {
         file.push(strToU8(chunk));
         yield* drain();
       }
       file.push(new Uint8Array(0), true);
       yield* drain();
     }
+
+    snapshot.close();
 
     // attachments/ — notes' files and contact photos, byte-for-byte.
     const attachmentsDir = path.join(DATA_DIR, "attachments");
@@ -112,6 +118,9 @@ async function* zipChunks(runId: number): AsyncGenerator<Uint8Array> {
       )
       .run(err instanceof Error ? err.message : String(err), Date.now(), runId);
     throw err;
+  } finally {
+    // Also reached when the download is cancelled half-way.
+    snapshot.close();
   }
 }
 
