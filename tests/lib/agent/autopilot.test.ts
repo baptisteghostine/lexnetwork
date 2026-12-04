@@ -7,6 +7,7 @@ import {
   resolveCursor,
   runCountsLine,
   runIsOverdue,
+  skipReceivedBefore,
   weekdayMsBetween,
 } from "@/lib/agent/autopilot";
 
@@ -58,10 +59,29 @@ describe("resolveCursor", () => {
 });
 
 describe("mailQuery", () => {
-  it("searches from an hour before the cursor, in seconds, without the bulk tabs", () => {
-    const cursor = at(3, 17);
-    expect(mailQuery(cursor)).toBe(`after:${(cursor - MAIL_OVERLAP_MS) / 1000} -category:promotions -category:social -category:forums`);
-    expect(mailQuery(0)).toMatch(/^after:0 /);
+  it("searches by date — the only form Claude's Gmail connector answers — without the bulk tabs", () => {
+    expect(mailQuery(at(3, 17))).toBe("after:2026/12/02 -category:promotions -category:social -category:forums");
+    // Never the seconds form: the first live run got an empty mailbox for it.
+    expect(mailQuery(at(3, 17))).not.toMatch(/after:\d{6,}/);
+  });
+
+  it("starts a full day before the hour of overlap, whatever zone Gmail reads the date in", () => {
+    // Just after midnight: the overlap alone is already yesterday.
+    expect(mailQuery(at(3, 0, 30))).toMatch(/^after:2026\/12\/01 /);
+    // Across a month and a year.
+    expect(mailQuery(Date.UTC(2027, 0, 1, 12))).toMatch(/^after:2026\/12\/31 /);
+    expect(mailQuery(Date.UTC(2027, 2, 1, 0, 10))).toMatch(/^after:2027\/02\/27 /);
+    // Midnight of the search date, read in the zone furthest behind UTC, is still before the point that matters.
+    for (const cursor of [at(3, 0, 30), at(3, 11, 59), at(3, 23, 59), Date.UTC(2027, 2, 28, 1, 30)]) {
+      const [, y, m, d] = /^after:(\d+)\/(\d+)\/(\d+)/.exec(mailQuery(cursor))!;
+      const latestMidnight = Date.UTC(Number(y), Number(m) - 1, Number(d)) + 12 * HOUR;
+      expect(latestMidnight).toBeLessThanOrEqual(skipReceivedBefore(cursor));
+    }
+  });
+
+  it("what was received before the hour of overlap is not opened again", () => {
+    expect(skipReceivedBefore(at(3, 17))).toBe(at(3, 17) - MAIL_OVERLAP_MS);
+    expect(skipReceivedBefore(0)).toBe(0);
   });
 });
 

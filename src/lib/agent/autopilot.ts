@@ -52,14 +52,26 @@ export function resolveCursor(input: CursorInput): { cursor: number; from: "owne
   return { cursor: Math.min(enabledAt ?? now, now) - FIRST_RUN_LOOKBACK_MS, from: "default" };
 }
 
+/** Mail received before this was handled by an earlier run: listed by the search, not opened. */
+export function skipReceivedBefore(cursor: number): number {
+  return Math.max(0, cursor - MAIL_OVERLAP_MS);
+}
+
 /**
  * The Gmail search for everything that arrived since the cursor, minus
- * the tabs Gmail itself files as bulk. `after:` takes seconds since 1970,
- * which is exact where a date would be a whole day wide.
+ * the tabs Gmail itself files as bulk.
+ *
+ * `after:` is given a date, because that is all Claude's Gmail connector
+ * understands: the first live run (2026-12-04) got nothing back for
+ * `after:<seconds since 1970>`, which Gmail's own search box accepts. A
+ * date is a whole day wide and is read as midnight in a zone Rolo does
+ * not know, so the search starts a full day before the point that
+ * matters; `skipReceivedBefore` is what makes the run exact again.
  */
 export function mailQuery(cursor: number): string {
-  const from = Math.max(0, Math.floor((cursor - MAIL_OVERLAP_MS) / 1000));
-  return `after:${from} -category:promotions -category:social -category:forums`;
+  const day = new Date(skipReceivedBefore(cursor) - DAY_MS);
+  const date = `${day.getUTCFullYear()}/${String(day.getUTCMonth() + 1).padStart(2, "0")}/${String(day.getUTCDate()).padStart(2, "0")}`;
+  return `after:${date} -category:promotions -category:social -category:forums`;
 }
 
 // ---------- when a missing run is worth saying ----------
@@ -142,10 +154,10 @@ export const AUTOPILOT_PROMPT = `You are running unattended for the owner of Rol
 
 You have two connectors: Rolo, and Gmail on the mailbox the owner's school mail is forwarded to.
 
-1. Call Rolo's start_run. If it is refused, stop there: change nothing and say why. Otherwise keep its runId, and use its mailQuery.
+1. Call Rolo's start_run. If it is refused, stop there: change nothing and say why. Otherwise keep its runId, and use its mailQuery and skipReceivedBefore.
 
-2. Search Gmail with mailQuery, fetch every page of results, and go through them oldest first. Skip, without opening, anything plainly automatic: newsletters, job alerts, application-system mail, notifications, calendar updates. Open what a person wrote or the owner sent.
-The search starts an hour before readMailFrom so that nothing is missed. Mail received before readMailFrom has already been through a run: handle it the same way (what is already recorded is recognised), but it is not news.
+2. Search Gmail with mailQuery, fetch every page of results, and go through them oldest first. Gmail searches by whole days, so the results begin a day or more too early: skip, without opening, everything received before skipReceivedBefore. Of the rest, skip without opening anything plainly automatic: newsletters, job alerts, application-system mail, notifications, calendar updates. Open what a person wrote or the owner sent.
+skipReceivedBefore is an hour before readMailFrom so that nothing is missed. Mail received in that hour has already been through a run: handle it the same way (what is already recorded is recognised), but it is not news.
 The owner's school mail arrives as Outlook forwards: From the owner, To the forwarding address, with the real From, Sent, To and Subject inside the body. Read those, not the envelope.
 
 3. For each real message:

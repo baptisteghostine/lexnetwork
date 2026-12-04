@@ -16,7 +16,7 @@ import {
   reminders,
   tags,
 } from "@/db/schema";
-import { RUN_NOTE_MAX, RUN_NOTES_MAX, RUN_SUMMARY_MAX } from "@/lib/agent/autopilot";
+import { RUN_NOTE_MAX, RUN_NOTES_MAX, RUN_SUMMARY_MAX, skipReceivedBefore } from "@/lib/agent/autopilot";
 import { clip, iso, parseDate } from "@/lib/agent/shape";
 import {
   AUTOMATIC_CATEGORIES,
@@ -1366,7 +1366,7 @@ const startRunTool = defineTool({
   name: "start_run",
   title: "Begin an unattended run",
   description:
-    "Call this first on a scheduled run with nobody watching, and only then. It says where the last run stopped reading the owner's mail (`readMailFrom`) and gives the Gmail search to use (`mailQuery`), and returns a `runId` for finish_run. It is refused when the owner has switched unattended runs off in Rolo: stop and change nothing. If an earlier run did not finish, this one starts from the same place — read that mail again; every write is keyed on its message, so nothing is doubled. Not for a conversation with the owner: there, just do what they ask.",
+    "Call this first on a scheduled run with nobody watching, and only then. It says where the last run stopped reading the owner's mail (`readMailFrom`), gives the Gmail search to use (`mailQuery` — by date, so it begins a day or more early) and the moment before which its results were already handled and need not be opened (`skipReceivedBefore`), and returns a `runId` for finish_run. It is refused when the owner has switched unattended runs off in Rolo: stop and change nothing. If an earlier run did not finish, this one starts from the same place — read that mail again; every write is keyed on its message, so nothing is doubled. Not for a conversation with the owner: there, just do what they ask.",
   scope: "write",
   mutates: true,
   input: z.strictObject({}),
@@ -1383,6 +1383,7 @@ const startRunTool = defineTool({
         readMailFrom: iso(run.cursor),
         readMailFromSetBy: run.cursorFrom === "owner" ? "the owner" : run.cursorFrom === "run" ? "the last run" : "default (a week before runs were switched on)",
         mailQuery: run.mailQuery,
+        skipReceivedBefore: iso(skipReceivedBefore(run.cursor)),
         ...(run.interruptedRunId !== null
           ? { previousRunDidNotFinish: true, note: "The run before this one never reported back. Read the mail again from readMailFrom; what it already recorded will be recognised." }
           : {}),

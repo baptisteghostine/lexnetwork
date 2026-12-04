@@ -513,7 +513,8 @@ test("a scheduled run needs the owner's switch, reports on the activity page, an
   // The run, as the task makes it.
   const started = await callTool(request, writer.accessToken, "start_run", {});
   expect(started.isError).toBe(false);
-  expect(String(started.data.mailQuery)).toMatch(/^after:\d+ -category:promotions/);
+  expect(String(started.data.mailQuery)).toMatch(/^after:\d{4}\/\d{2}\/\d{2} -category:promotions/);
+  expect(Date.parse(String(started.data.skipReceivedBefore))).toBeLessThan(Date.parse(String(started.data.readMailFrom)));
   const logged = await callTool(request, writer.accessToken, "log_interaction", {
     contactId: writer.contactId,
     kind: "email",

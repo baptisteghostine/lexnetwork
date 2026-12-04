@@ -850,7 +850,7 @@ the owner; see that section before revisiting them.
     midnight and 03:00 London; the "Ask me first" browser test could end
     before its last setting was saved and leave the next test in review
     mode.
-  - **Verified:** `npm run check` clean with 1,167 unit tests (1,107
+  - **Verified:** `npm run check` clean with 1,169 unit tests (1,107
     before); Playwright 43 of 43 (1 new: a run driven over real HTTP,
     the Settings card, the runs list and the banner); `next build`
     succeeds; the Settings card and the activity page were looked at on
@@ -859,6 +859,17 @@ the owner; see that section before revisiting them.
     in Claude, not in Rolo — and how well a real run follows the
     instructions against the real mailbox. The first week of runs is the
     check: the activity page should agree with the mailbox.
+  - **Found by the first live run (2026-12-04, minutes after deploy):**
+    the search `start_run` handed over — `after:<seconds since 1970>` —
+    returns nothing through Claude's Gmail connector, though Gmail's own
+    search accepts it. The run noticed, searched by date instead, read 53
+    threads and reported the problem in its summary, which is the system
+    working; a run that trusted the query would have seen an empty
+    mailbox and said "no new mail". `mailQuery` is now a date (a day
+    early, to be safe in any zone) and `start_run` also returns
+    `skipReceivedBefore`, so the extra day is listed but not re-read.
+    Confirmed against the live connector from the build session: the
+    seconds form returns nothing, the date form returns threads.
   - **Known limits, accepted (SPEC §14):** how many messages a run read
     is the agent's word; a second `start_run` closes one that is open.
   - **Known stubs:** none.
