@@ -164,7 +164,7 @@ export default async function AuthorizePage({
 
       <ConsentForm params={raw} denyHref={denyHref} offerWrite={offerWrite} />
 
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         You can disconnect it at any time in Settings → Claude connector.
       </p>
     </Shell>

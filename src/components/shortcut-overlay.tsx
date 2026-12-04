@@ -69,8 +69,14 @@ export function ShortcutOverlay() {
         setOpen((o) => !o);
       }
     };
+    // The sidebar's "Shortcuts" button, for people who do not know `?` yet.
+    const onAsk = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("rolo:shortcuts", onAsk);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("rolo:shortcuts", onAsk);
+    };
   }, []);
 
   return (
@@ -87,7 +93,7 @@ export function ShortcutOverlay() {
           <div className="mt-3 space-y-4">
             {SECTIONS.map((s) => (
               <div key={s.title}>
-                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   {s.title}
                 </p>
                 <dl className="space-y-1">
@@ -97,7 +103,7 @@ export function ShortcutOverlay() {
                       className="flex items-baseline justify-between gap-4 text-[12px]"
                     >
                       <dt>
-                        <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px]">
+                        <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px]">
                           {keys}
                         </kbd>
                       </dt>
@@ -110,7 +116,7 @@ export function ShortcutOverlay() {
               </div>
             ))}
           </div>
-          <p className="mt-4 text-[10px] text-muted-foreground">
+          <p className="mt-4 text-[11px] text-muted-foreground">
             Esc to close
           </p>
         </DialogPrimitive.Content>

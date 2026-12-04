@@ -45,15 +45,15 @@ const SECTIONS: { group: string; items: SectionItem[] }[] = [
   {
     group: "Preferences",
     items: [
-      { id: "general", label: "General", title: "General", subtitle: "Timezone, phone parsing, and the address emails link back to." },
-      { id: "keep-in-touch", label: "Keep in touch", title: "Keep in touch", subtitle: "How snooze-all spreads people out, and which birthdays surface." },
-      { id: "notifications", label: "Notifications", title: "Notifications", subtitle: "The daily digest, job-change emails, and the SMTP account they send through." },
+      { id: "general", label: "General", title: "General", subtitle: "Where you are, how phone numbers are read, and the address Rolo lives at." },
+      { id: "keep-in-touch", label: "Keep in touch", title: "Keep in touch", subtitle: "How a backlog is spread over the coming days, and which birthdays you are reminded of." },
+      { id: "notifications", label: "Notifications", title: "Notifications", subtitle: "The morning email, job-change emails, and the mail account they are sent from." },
     ],
   },
   {
     group: "Connections",
     items: [
-      { id: "integrations", label: "Integrations", title: "Integrations", subtitle: "Google, LinkedIn, the browser extension, city placement, and map rendering." },
+      { id: "integrations", label: "Integrations", title: "Integrations", subtitle: "Calendar and email, LinkedIn, and the map." },
       { id: "connector", label: "Claude connector", title: "Claude connector", subtitle: "Let your own Claude search Rolo and keep it up to date. You choose what it may change, and can disconnect it here at any time." },
     ],
   },
@@ -161,7 +161,7 @@ export default async function SettingsPage({
         <h1 className="px-2 text-sm font-semibold">Settings</h1>
         {SECTIONS.map((g) => (
           <div key={g.group}>
-            <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
               {g.group}
             </p>
             <ul className="space-y-0.5">

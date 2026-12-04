@@ -4,6 +4,7 @@ import { AddFirmForm, FirmRowEditor } from "@/components/firm-forms";
 import { requireAuth } from "@/lib/auth";
 import { EMAIL_PATTERN_EXAMPLE, isEmailPattern } from "@/lib/outreach/email-pattern";
 import { employers, listFirms, tierNames } from "@/server/firms-core";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -34,19 +35,19 @@ export default async function FirmsPage() {
 
   return (
     <div>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">
-          <Link href="/outreach" className="text-muted-foreground hover:text-foreground">
-            Outreach
-          </Link>
-          <span className="mx-1.5 text-muted-foreground">/</span>
-          Firms
-        </h1>
-        <span className="text-xs text-muted-foreground">
-          {firms.length} firm{firms.length === 1 ? "" : "s"} · {tiers.length} tier{tiers.length === 1 ? "" : "s"}
-        </span>
-      </header>
-      <div className="max-w-4xl space-y-6 px-5 py-4">
+      <PageHeader
+        title={
+          <>
+            <Link href="/outreach" className="font-normal text-muted-foreground hover:text-foreground">
+              Outreach
+            </Link>
+            <span className="mx-1.5 font-normal text-muted-foreground">/</span>
+            Firms
+          </>
+        }
+        meta={`${firms.length} firm${firms.length === 1 ? "" : "s"} · ${tiers.length} tier${tiers.length === 1 ? "" : "s"}`}
+      />
+      <div className="mx-auto w-full max-w-4xl space-y-7 px-5 py-5">
         <p className="text-xs text-muted-foreground">
           A tier says which league a firm plays in, so &ldquo;the top firms&rdquo; means something exact when Claude picks people. An
           address format lets Rolo suggest an email for someone it has none for — as a guess you accept or not, never an address
@@ -70,20 +71,20 @@ export default async function FirmsPage() {
                   <li key={f.id} className="rounded-md border border-border/60 px-3 py-2" data-testid="firm-row">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                       <span className="text-[13px] font-medium">{f.name}</span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {f.contacts} {f.contacts === 1 ? "person" : "people"}
                       </span>
-                      {f.tier && f.tierSource ? <span className="text-[11px] text-muted-foreground">tier {sourceLine(f.tierSource, f.tierNote)}</span> : null}
+                      {f.tier && f.tierSource ? <span className="text-xs text-muted-foreground">tier {sourceLine(f.tierSource, f.tierNote)}</span> : null}
                       <span className="flex-1" />
                       {f.emailDomain && isEmailPattern(f.emailPattern) ? (
-                        <span className="text-[11px] text-muted-foreground" title={sourceLine(f.emailSource, f.emailNote)}>
+                        <span className="text-xs text-muted-foreground" title={sourceLine(f.emailSource, f.emailNote)}>
                           <span className="font-mono">
                             {EMAIL_PATTERN_EXAMPLE[f.emailPattern]}@{f.emailDomain}
                           </span>{" "}
                           · {sourceLine(f.emailSource, f.emailNote)}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-muted-foreground">no address format</span>
+                        <span className="text-xs text-muted-foreground">no address format</span>
                       )}
                     </div>
                     <FirmRowEditor

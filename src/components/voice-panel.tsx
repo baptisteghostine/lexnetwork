@@ -48,12 +48,12 @@ export function VoicePanel({ initial }: { initial: VoiceView }) {
       </p>
       <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
         <div className="space-y-1">
-          <Label className="text-[11px] text-muted-foreground">Your name, as you sign</Label>
+          <Label className="text-xs text-muted-foreground">Your name, as you sign</Label>
           <Input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} placeholder="Baptiste" />
         </div>
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px] text-muted-foreground">
+        <Label className="text-xs text-muted-foreground">
           Messages you wrote (optional — paste 3–5 you&rsquo;re happy with)
         </Label>
         <textarea
@@ -66,7 +66,7 @@ export function VoicePanel({ initial }: { initial: VoiceView }) {
       </div>
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label className="text-[11px] text-muted-foreground">
+          <Label className="text-xs text-muted-foreground">
             Style guide{initial.generatedAt ? ` · built ${fmt(initial.generatedAt, { dateStyle: "medium" })}` : ""}
           </Label>
           <Button

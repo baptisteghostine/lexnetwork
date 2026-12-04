@@ -103,7 +103,7 @@ export function RemindersList({
             <span className="block text-[13px] font-medium md:truncate">
               {r.title}
             </span>
-            <span className="block truncate text-[11px] text-muted-foreground">
+            <span className="block truncate text-xs text-muted-foreground">
               {[
                 r.contactName && r.contactId
                   ? undefined // rendered as a link below
@@ -131,7 +131,7 @@ export function RemindersList({
           <span className="flex basis-full items-center justify-end gap-1 md:basis-auto md:gap-2.5">
             <span
               className={cn(
-                "text-[11px] tabular-nums",
+                "text-xs tabular-nums",
                 kind === "due" && now - r.effectiveDueAt >= DAY_MS
                   ? "font-medium text-overdue"
                   : "text-muted-foreground"
@@ -159,7 +159,7 @@ export function RemindersList({
                       variant="ghost"
                       size="sm"
                       disabled={pending}
-                      className="h-7 px-2 text-[11px] text-muted-foreground"
+                      className="h-7 px-2 text-xs text-muted-foreground"
                     >
                       Snooze
                     </Button>

@@ -57,8 +57,8 @@ export function LinkedInImportCard({ daysAgo }: { daysAgo: number | null }) {
   }
 
   return (
-    <section className="mx-5 mt-4 max-w-3xl rounded-md border border-primary/25 bg-accent/40 p-4">
-      <div className="flex items-start gap-3">
+    <section className="mx-auto w-full max-w-3xl px-5 pt-5">
+      <div className="flex items-start gap-3 rounded-lg border border-primary/25 bg-accent/40 p-4">
         <BriefcaseBusiness className="mt-0.5 size-4 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <h2 className="text-[13px] font-semibold">LinkedIn import</h2>
@@ -67,7 +67,7 @@ export function LinkedInImportCard({ daysAgo }: { daysAgo: number | null }) {
             connections, job changes as reasons to reach out, and message
             history feeding keep-in-touch.
           </p>
-          <p className="mt-1 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             Get the ZIP from{" "}
             <a
               href="https://www.linkedin.com/mypreferences/d/download-my-data"

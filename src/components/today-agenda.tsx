@@ -44,7 +44,7 @@ function PrepBlock({ person, now }: { person: PrepContact; now: number }) {
                 <span className="text-muted-foreground line-through">{c.oldValue}</span>
               ) : null}
               <span className="font-medium text-success">{c.newValue ?? "—"}</span>
-              <span className="text-[10px] uppercase text-muted-foreground">{c.field}</span>
+              <span className="text-[11px] uppercase text-muted-foreground">{c.field}</span>
               <span className="text-muted-foreground">· {ago(c.detectedAt, now)}</span>
             </li>
           ))}

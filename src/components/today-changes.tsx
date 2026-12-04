@@ -63,7 +63,7 @@ export function TodayChanges({
           {low.length > 0 && (
             <button
               type="button"
-              className="text-[11px] text-muted-foreground hover:text-foreground"
+              className="text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setShowLow((v) => !v)}
             >
               {showLow ? "Hide low-signal" : `${low.length} low-signal hidden`}
@@ -72,7 +72,7 @@ export function TodayChanges({
           {listed.length > CHANGES_VISIBLE && (
             <button
               type="button"
-              className="text-[11px] text-muted-foreground hover:text-foreground"
+              className="text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setShowAll((v) => !v)}
             >
               {showAll ? `Show first ${CHANGES_VISIBLE}` : `Show all ${listed.length}`}
@@ -81,7 +81,7 @@ export function TodayChanges({
           <button
             type="button"
             disabled={pending}
-            className="text-[11px] text-muted-foreground hover:text-foreground"
+            className="text-xs text-muted-foreground hover:text-foreground"
             onClick={() => run(() => dismissAllChangesAction())}
           >
             Dismiss all
@@ -119,11 +119,11 @@ export function TodayChanges({
               <span className="min-w-0 font-medium text-success md:truncate">
                 {c.newValue ?? "—"}
               </span>
-              <span className="shrink-0 text-[10px] uppercase text-muted-foreground">
+              <span className="shrink-0 text-[11px] uppercase text-muted-foreground">
                 {c.field}
               </span>
               {c.triage ? (
-                <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[10px] font-semibold text-primary">
+                <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[11px] font-semibold text-primary">
                   {TRIAGE_KIND_LABEL[c.triage.kind]}
                 </span>
               ) : null}
@@ -153,7 +153,7 @@ export function TodayChanges({
               </span>
             ) : null}
           </span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">
+          <span className="shrink-0 text-xs text-muted-foreground">
             {changeAge(c.detectedAt, now)}
           </span>
           <span className="flex basis-full items-center justify-end gap-2 md:basis-auto">
@@ -164,7 +164,7 @@ export function TodayChanges({
               variant="outline"
               size="sm"
               disabled={pending}
-              className="h-7 text-[11px]"
+              className="h-7 text-xs"
               onClick={() => run(() => actOnChangeAction(c.id))}
             >
               Log interaction

@@ -40,7 +40,7 @@ function Fields({
   return (
     <>
       <div className="space-y-1">
-        <Label htmlFor={`${id}-tier`} className="text-[11px]">Tier</Label>
+        <Label htmlFor={`${id}-tier`} className="text-xs">Tier</Label>
         <Input id={`${id}-tier`} list={`${id}-tiers`} value={tier} onChange={(e) => setTier(e.target.value)} placeholder="Bulge bracket" maxLength={40} className="h-8 w-44" />
         <datalist id={`${id}-tiers`}>
           {tiers.map((t) => (
@@ -49,11 +49,11 @@ function Fields({
         </datalist>
       </div>
       <div className="space-y-1">
-        <Label htmlFor={`${id}-domain`} className="text-[11px]">Email domain</Label>
+        <Label htmlFor={`${id}-domain`} className="text-xs">Email domain</Label>
         <Input id={`${id}-domain`} value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="gs.com" maxLength={253} className="h-8 w-44 font-mono text-[12px]" />
       </div>
       <div className="space-y-1">
-        <Label htmlFor={`${id}-pattern`} className="text-[11px]">Built like (for Ana Silva)</Label>
+        <Label htmlFor={`${id}-pattern`} className="text-xs">Built like (for Ana Silva)</Label>
         <select
           id={`${id}-pattern`}
           value={pattern}
@@ -92,7 +92,7 @@ export function FirmRowEditor({ company, tier: tier0, domain: domain0, pattern: 
   const [pattern, setPattern] = useState<EmailPattern>(pattern0);
   return (
     <details className="mt-1 text-xs">
-      <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">Edit</summary>
+      <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">Edit</summary>
       <form
         className="mt-2 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
@@ -103,7 +103,7 @@ export function FirmRowEditor({ company, tier: tier0, domain: domain0, pattern: 
         <Fields tier={tier} setTier={setTier} domain={domain} setDomain={setDomain} pattern={pattern} setPattern={setPattern} tiers={tiers} />
         <Button type="submit" size="sm" variant="outline" disabled={pending}>Save</Button>
       </form>
-      <p className="mt-1 text-[11px] text-muted-foreground">Empty the tier or the domain to remove it. What you set here Claude cannot change.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Empty the tier or the domain to remove it. What you set here Claude cannot change.</p>
       <Result result={result} />
     </details>
   );
@@ -136,7 +136,7 @@ export function AddFirmForm({ companies, tiers }: { companies: string[]; tiers: 
     >
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
-          <Label htmlFor={`${id}-company`} className="text-[11px]">Firm (an employer of someone in Rolo)</Label>
+          <Label htmlFor={`${id}-company`} className="text-xs">Firm (an employer of someone in Rolo)</Label>
           <Input id={`${id}-company`} list={`${id}-companies`} value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Goldman Sachs" maxLength={200} required className="h-8 w-64" />
           <datalist id={`${id}-companies`}>
             {companies.map((c) => (

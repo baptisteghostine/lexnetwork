@@ -125,11 +125,11 @@ export function QuickAdd() {
 
   return (
     <>
-      <div className="px-2 pb-1">
+      <div className="px-2 pb-3">
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-start text-muted-foreground"
+          className="h-8 w-full justify-start bg-background text-[13px] text-foreground"
           onClick={() => {
             // The button also lives in the phone drawer; the dialog should
             // not open over an open drawer.
@@ -139,7 +139,7 @@ export function QuickAdd() {
         >
           <Plus className="size-3.5" />
           Log a meeting
-          <kbd className="ml-auto hidden rounded border border-border px-1 text-[10px] md:inline">q</kbd>
+          <kbd className="ml-auto hidden rounded border border-border px-1 text-[11px] md:inline">q</kbd>
         </Button>
       </div>
       <Dialog
@@ -160,7 +160,7 @@ export function QuickAdd() {
                   {picked.id === null && <UserPlus className="size-3.5 text-muted-foreground" />}
                   {picked.label}
                   {picked.id === null && (
-                    <span className="text-[11px] font-normal text-muted-foreground">
+                    <span className="text-xs font-normal text-muted-foreground">
                       new contact
                     </span>
                   )}
@@ -207,7 +207,7 @@ export function QuickAdd() {
                             {o.id === null && <UserPlus className="size-3.5 text-muted-foreground" />}
                             {o.label}
                           </span>
-                          <span className="ml-2 shrink-0 text-[11px] text-muted-foreground">
+                          <span className="ml-2 shrink-0 text-xs text-muted-foreground">
                             {o.detail}
                           </span>
                         </button>
@@ -240,7 +240,7 @@ export function QuickAdd() {
               </Button>
             </div>
             {error && <p className="text-xs text-destructive">{error}</p>}
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Logs a counting interaction — their keep-in-touch clock restarts
               from this date.
             </p>

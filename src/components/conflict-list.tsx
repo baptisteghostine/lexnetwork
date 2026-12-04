@@ -48,7 +48,7 @@ export function ConflictList({
               <span>
                 kept{" "}
                 <span className="font-medium">“{r.conflict.stored}”</span>
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   {" "}
                   ({r.conflict.storedSource})
                 </span>
@@ -57,7 +57,7 @@ export function ConflictList({
               <span className="font-medium">“{r.conflict.incoming}”</span>
               <span className="flex-1" />
               {r.conflict.accepted ? (
-                <span className="text-[11px] text-success">
+                <span className="text-xs text-success">
                   incoming accepted
                 </span>
               ) : (
@@ -83,7 +83,7 @@ export function ConflictList({
                 </Button>
               )}
               {errors[key] && (
-                <span className="text-[11px] text-destructive">
+                <span className="text-xs text-destructive">
                   {errors[key]}
                 </span>
               )}

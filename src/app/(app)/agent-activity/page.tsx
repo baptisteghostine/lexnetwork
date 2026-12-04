@@ -9,6 +9,7 @@ import { formatInZone, now } from "@/lib/time";
 import { listAgentActivity } from "@/server/agent/ledger";
 import { listRuns, readAutopilot } from "@/server/agent/runs";
 import { agentWriteMode, AGENT_TOOLS } from "@/server/agent/tools";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -38,22 +39,24 @@ export default async function AgentActivityPage({
 
   return (
     <div>
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">
-          Claude&apos;s activity
-          {queued > 0 ? (
-            <span data-testid="agent-queued-count" className="ml-2 text-xs font-normal text-amber-600 dark:text-amber-400">
+      <PageHeader
+        title={<>Claude&apos;s activity</>}
+        meta={
+          queued > 0 ? (
+            <span data-testid="agent-queued-count" className="font-medium text-amber-600 dark:text-amber-400">
               {queued} waiting for you
             </span>
-          ) : null}
-        </h1>
-        <Link
-          href="/settings?tab=connector"
-          className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-        >
-          Connector settings
-        </Link>
-      </header>
+          ) : null
+        }
+        actions={
+          <Link
+            href="/settings?tab=connector"
+            className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            Connector settings
+          </Link>
+        }
+      />
       <p className="border-b border-border px-5 py-2 text-xs text-muted-foreground">
         {mode === "review"
           ? "Claude's changes wait here until you approve them."
@@ -61,7 +64,7 @@ export default async function AgentActivityPage({
       </p>
       {runs.length > 0 ? (
         <section data-testid="agent-runs" className="border-b border-border px-5 py-3">
-          <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Scheduled runs{runsOn ? "" : " — switched off"}
           </h2>
           <ul className="mt-1.5 space-y-2">

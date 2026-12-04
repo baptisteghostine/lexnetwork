@@ -24,7 +24,7 @@ export function LinkedInReportView({
 
   const s = report.stats;
   return (
-    <div className="max-w-3xl space-y-6 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-7 px-5 py-5">
       <div className="flex gap-5 text-[13px]">
         {(
           [
@@ -40,7 +40,7 @@ export function LinkedInReportView({
         ).map(([label, n, cls]) => (
           <div key={label}>
             <div className={`text-lg font-semibold tabular-nums ${cls}`}>{n}</div>
-            <div className="text-[11px] text-muted-foreground">{label}</div>
+            <div className="text-xs text-muted-foreground">{label}</div>
           </div>
         ))}
       </div>
@@ -75,7 +75,7 @@ export function LinkedInReportView({
                 >
                   {c.displayName}
                 </Link>
-                <span className="text-[11px] uppercase text-muted-foreground">
+                <span className="text-xs uppercase text-muted-foreground">
                   {c.field}
                 </span>
                 <span className="text-muted-foreground">{c.old}</span>
@@ -107,7 +107,7 @@ export function LinkedInReportView({
                   >
                     {c.displayName}
                   </Link>
-                  <span className="text-[11px] uppercase text-muted-foreground">
+                  <span className="text-xs uppercase text-muted-foreground">
                     {c.field}
                   </span>
                   <span>{c.stored}</span>
@@ -115,7 +115,7 @@ export function LinkedInReportView({
                   <span className="text-muted-foreground">{c.incoming}</span>
                   <span className="flex-1" />
                   {done ? (
-                    <span className="flex items-center gap-1 text-[11px] text-success">
+                    <span className="flex items-center gap-1 text-xs text-success">
                       <Check className="size-3" /> accepted
                     </span>
                   ) : (
@@ -205,7 +205,7 @@ function UnmatchedRow({
       <div className="flex items-center gap-2">
         <MessageSquare className="size-3.5 text-muted-foreground" />
         <span className="font-medium">{convo.counterpartName}</span>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {convo.messages.length} message{convo.messages.length > 1 ? "s" : ""}
         </span>
         <span className="flex-1" />

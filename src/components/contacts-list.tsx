@@ -332,7 +332,7 @@ export function ContactsList({
           </Button>
         </div>
       )}
-      <div className="flex items-center gap-3 border-b border-border px-5 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+      <div className="flex items-center gap-3 whitespace-nowrap border-b border-border px-5 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
         <input
           type="checkbox"
           aria-label="Select all"
@@ -433,7 +433,7 @@ export function ContactsList({
                 </a>
               ))}
             </span>
-            <span className="hidden w-20 text-right text-[11px] text-muted-foreground sm:block">
+            <span className="hidden w-20 text-right text-xs text-muted-foreground sm:block">
               {c.lastInteractionAt !== null
                 ? changeAge(c.lastInteractionAt, now)
                 : ""}

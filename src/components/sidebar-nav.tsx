@@ -23,21 +23,44 @@ import {
 
 import { reorderViewsAction, setViewPinnedAction } from "@/server/views";
 
-const ITEMS = [
-  { href: "/today", label: "Today", icon: Sun },
-  { href: "/contacts", label: "Contacts", icon: Users },
-  { href: "/keep-in-touch", label: "Keep in touch", icon: HeartHandshake },
-  { href: "/outreach", label: "Outreach", icon: Send },
-  { href: "/map", label: "Map", icon: Globe2 },
-  { href: "/reminders", label: "Reminders", icon: Bell },
-  { href: "/timeline", label: "Timeline", icon: History },
-  { href: "/tags", label: "Tags", icon: Tags },
-  { href: "/groups", label: "Groups", icon: FolderTree },
-  { href: "/imports", label: "Imports", icon: Import },
-  { href: "/duplicates", label: "Duplicates", icon: Copy },
-  { href: "/ai", label: "AI", icon: Sparkles },
-  { href: "/settings", label: "Settings", icon: Settings },
-] as const;
+// Thirteen destinations in one flat list read as thirteen equal things.
+// They are not: four are used every day, the rest are for looking around,
+// for reaching new people, and for housekeeping. The grouping says so.
+const GROUPS: { label: string | null; items: { href: string; label: string; icon: typeof Sun }[] }[] = [
+  {
+    label: null,
+    items: [
+      { href: "/today", label: "Today", icon: Sun },
+      { href: "/contacts", label: "Contacts", icon: Users },
+      { href: "/keep-in-touch", label: "Keep in touch", icon: HeartHandshake },
+      { href: "/reminders", label: "Reminders", icon: Bell },
+    ],
+  },
+  {
+    label: "Look around",
+    items: [
+      { href: "/timeline", label: "Timeline", icon: History },
+      { href: "/map", label: "Map", icon: Globe2 },
+      { href: "/groups", label: "Groups", icon: FolderTree },
+      { href: "/tags", label: "Tags", icon: Tags },
+    ],
+  },
+  {
+    label: "Reach out",
+    items: [
+      { href: "/outreach", label: "Outreach", icon: Send },
+      { href: "/ai", label: "AI", icon: Sparkles },
+    ],
+  },
+  {
+    label: "Your data",
+    items: [
+      { href: "/imports", label: "Imports", icon: Import },
+      { href: "/duplicates", label: "Duplicates", icon: Copy },
+      { href: "/settings", label: "Settings", icon: Settings },
+    ],
+  },
+];
 
 type ViewLink = { id: number; name: string };
 
@@ -58,45 +81,53 @@ export function SidebarNav({
   const activeViewId = Number(search.get("view"));
 
   return (
-    <nav className="flex-1 space-y-0.5 overflow-y-auto px-2">
-      {ITEMS.map(({ href, label, icon: Icon }) => {
-        const active =
-          pathname === href || pathname.startsWith(`${href}/`);
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={active ? "page" : undefined}
-            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors [&_svg]:size-3.5 ${
-              active
-                ? "bg-accent font-medium text-primary [&_svg]:text-primary"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            }`}
-          >
-            <Icon />
-            <span className="flex-1">{label}</span>
-            {(href === "/today" && dueCount > 0) ||
-            (href === "/duplicates" && duplicateCount > 0) ? (
-              <span
-                className={`rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${
+    <nav className="flex-1 overflow-y-auto px-2 pb-2" aria-label="Main">
+      {GROUPS.map((group, g) => (
+        <div key={group.label ?? "main"} className={g === 0 ? "space-y-0.5" : "space-y-0.5 pt-4"}>
+          {group.label ? (
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground/80">
+              {group.label}
+            </p>
+          ) : null}
+          {group.items.map(({ href, label, icon: Icon }) => {
+            const active =
+              pathname === href || pathname.startsWith(`${href}/`);
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors [&_svg]:size-4 ${
                   active
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
+                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border [&_svg]:text-primary"
+                    : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
                 }`}
               >
-                {href === "/today" ? dueCount : duplicateCount}
-              </span>
-            ) : null}
-          </Link>
-        );
-      })}
+                <Icon />
+                <span className="flex-1">{label}</span>
+                {(href === "/today" && dueCount > 0) ||
+                (href === "/duplicates" && duplicateCount > 0) ? (
+                  <span
+                    className={`rounded-full px-1.5 py-px text-xs font-semibold tabular-nums ${
+                      href === "/today"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {href === "/today" ? dueCount : duplicateCount}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
 
-      {/* Saved views live in the sidebar, Dex-style (above Groups' page
-          link they'd sit in Dex; here below the fixed nav). */}
+      {/* Saved views the owner pinned, below the fixed destinations. */}
       {views.length > 0 && (
-        <div className="pt-3">
-          <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Views
+        <div className="space-y-0.5 pt-4">
+          <p className="px-2 pb-1 text-xs font-medium text-muted-foreground/80">
+            Saved views
           </p>
           {views.map((v) => {
             const active =
@@ -122,10 +153,10 @@ export function SidebarNav({
                     router.refresh();
                   });
                 }}
-                className={`group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors [&_svg]:size-3.5 ${
+                className={`group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors [&_svg]:size-4 ${
                   active
-                    ? "bg-accent font-medium text-primary [&_svg]:text-primary"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border [&_svg]:text-primary"
+                    : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
                 }`}
               >
                 <Bookmark />

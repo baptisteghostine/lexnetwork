@@ -12,6 +12,7 @@ import type { ImportStats, RowPlan } from "@/lib/imports/types";
 import type { LinkedInReport } from "@/server/linkedin-import";
 import { ownerTimezone } from "@/lib/settings";
 import { formatInZone } from "@/lib/time";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -40,15 +41,15 @@ export default async function ImportReportPage({
   ) {
     return (
       <div>
-        <header className="flex items-center justify-between border-b border-border px-5 py-2.5">
-          <h1 className="text-sm font-semibold">
-            LinkedIn import — {run.fileName ?? ""}
-          </h1>
-          <span className="text-[11px] text-muted-foreground">
-            {formatInZone(tz, run.startedAt, { dateStyle: "medium", timeStyle: "short" })}{" "}
-            · {run.status}
-          </span>
-        </header>
+        <PageHeader
+          title={<>LinkedIn import — {run.fileName ?? ""}</>}
+          meta={
+            <>
+              {formatInZone(tz, run.startedAt, { dateStyle: "medium", timeStyle: "short" })}{" "}
+              · {run.status}
+            </>
+          }
+        />
         <LinkedInReportView
           runId={run.id}
           report={parsedReport as LinkedInReport}
@@ -77,16 +78,16 @@ export default async function ImportReportPage({
 
   return (
     <div>
-      <header className="flex items-center justify-between border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">
-          Import report — {run.fileName ?? run.kind}
-        </h1>
-        <span className="text-[11px] text-muted-foreground">
-          {formatInZone(tz, run.startedAt, { dateStyle: "medium", timeStyle: "short" })}{" "}
-          · {run.status}
-        </span>
-      </header>
-      <div className="max-w-3xl space-y-6 px-5 py-4">
+      <PageHeader
+        title={<>Import report — {run.fileName ?? run.kind}</>}
+        meta={
+          <>
+            {formatInZone(tz, run.startedAt, { dateStyle: "medium", timeStyle: "short" })}{" "}
+            · {run.status}
+          </>
+        }
+      />
+      <div className="mx-auto w-full max-w-3xl space-y-7 px-5 py-5">
         {stats && <StatsRow stats={stats} />}
 
         <ConflictList runId={run.id} rows={conflictRows} />
@@ -142,7 +143,7 @@ export default async function ImportReportPage({
               ))}
             </ul>
             {newRows.length > 300 && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 …and {newRows.length - 300} more
               </p>
             )}

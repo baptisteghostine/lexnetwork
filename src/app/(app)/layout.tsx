@@ -1,20 +1,24 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { and, asc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { LogOut } from "lucide-react";
 
+import { Brand } from "@/components/brand";
 import { CommandPalette, SearchTrigger } from "@/components/command-palette";
 import { GlobalHotkeys } from "@/components/global-hotkeys";
 import { MobileShell } from "@/components/mobile-shell";
 import { QuickAdd } from "@/components/quick-add";
 import { ShortcutOverlay } from "@/components/shortcut-overlay";
+import { ShortcutsButton } from "@/components/shortcuts-button";
 import { SidebarNav } from "@/components/sidebar-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { TimezoneAdopter } from "@/components/timezone-adopter";
 import { TimezoneProvider } from "@/components/timezone-context";
 import { Button } from "@/components/ui/button";
 import { db } from "@/db/client";
 import { contacts, duplicateCandidates, reminders, views } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
-import { ownerTimezone } from "@/lib/settings";
+import { getSetting, ownerTimezone } from "@/lib/settings";
 import { now as currentTime } from "@/lib/time";
 import { logoutAction } from "@/server/auth";
 import { readHealthIssues } from "@/server/health";
@@ -72,6 +76,7 @@ export default async function AppLayout({
   // email job shows a banner — neither data safety nor capture is allowed
   // to fail silently (widened 2026-09-19; see lib/health.ts).
   const healthIssues = readHealthIssues();
+  const timezoneChosen = getSetting<string>("timezone") !== undefined;
 
   // One nav, two frames: the fixed desktop sidebar, and the same content
   // inside the phone drawer (SPEC §12 responsive note).
@@ -84,16 +89,18 @@ export default async function AppLayout({
         duplicateCount={duplicateCount}
         views={pinnedViews}
       />
-      <div className="flex items-center justify-between gap-1 border-t border-border p-2">
+      <div className="flex items-center gap-1 border-t border-border p-2">
         <form action={logoutAction} className="flex-1">
           <Button
             variant="ghost"
             size="sm"
             className="w-full justify-start text-muted-foreground"
           >
+            <LogOut />
             Log out
           </Button>
         </form>
+        <ShortcutsButton />
         <ThemeToggle initialDark={initialDark} />
       </div>
     </>
@@ -102,13 +109,10 @@ export default async function AppLayout({
   return (
     <TimezoneProvider timezone={ownerTimezone()}>
     <div className="flex min-h-screen">
-      <aside className="hidden w-48 shrink-0 flex-col border-r border-border bg-card md:sticky md:top-0 md:flex md:h-screen">
-        <div className="px-4 py-3.5">
-          <Link
-            href="/today"
-            className="text-sm font-semibold tracking-tight text-primary"
-          >
-            Rolo
+      <aside className="hidden w-52 shrink-0 flex-col border-r border-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen">
+        <div className="px-4 pb-3 pt-4">
+          <Link href="/today" aria-label="Rolo — Today">
+            <Brand />
           </Link>
         </div>
         {navContent}
@@ -128,6 +132,7 @@ export default async function AppLayout({
         ))}
         {children}
       </main>
+      {timezoneChosen ? null : <TimezoneAdopter />}
       <CommandPalette />
       <GlobalHotkeys />
       <ShortcutOverlay />

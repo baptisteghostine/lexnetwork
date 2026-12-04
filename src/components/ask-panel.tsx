@@ -39,7 +39,7 @@ export function AskPanel() {
   };
 
   return (
-    <section id="ask" className="max-w-2xl space-y-3 px-5 py-4">
+    <section id="ask" className="mx-auto w-full max-w-3xl space-y-3 px-5 py-5">
       <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         <Sparkles className="size-3.5" />
         Ask your network
@@ -60,7 +60,7 @@ export function AskPanel() {
           className="w-full resize-y rounded-md border border-input bg-transparent px-2.5 py-2 text-[13px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         />
         <div className="flex items-center justify-between">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             The model plans how to look; your database runs the plan; every
             answer links to real contacts.
           </p>
@@ -99,7 +99,7 @@ export function AskPanel() {
               ))}
             </ol>
           )}
-          <div className="space-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+          <div className="space-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
             <p>
               {result.candidateCount} contact profile{result.candidateCount === 1 ? "" : "s"} shared
               with the model. What was looked at:

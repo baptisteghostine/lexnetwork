@@ -94,7 +94,7 @@ export function CustomFieldsManager({ fields }: { fields: CustomFieldDef[] }) {
               className="group flex items-center gap-2 rounded-md border border-border/60 px-3 py-1.5 text-[13px]"
             >
               <span className="font-medium">{f.name}</span>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {KINDS.find((k) => k.kind === f.kind)?.label}
                 {f.options.length ? ` · ${f.options.join(", ")}` : ""}
               </span>
@@ -116,7 +116,7 @@ export function CustomFieldsManager({ fields }: { fields: CustomFieldDef[] }) {
           ))}
         </ul>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No custom fields yet. They appear on every contact and become
           filterable dimensions.
         </p>

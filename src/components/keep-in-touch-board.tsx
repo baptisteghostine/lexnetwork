@@ -184,12 +184,12 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
             <div className="truncate text-[13px] font-medium">
               {current.displayName}
             </div>
-            <div className="truncate text-[11px] text-muted-foreground">
+            <div className="truncate text-xs text-muted-foreground">
               {[current.title, current.company].filter(Boolean).join(" · ") ||
                 "No title or company"}
             </div>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {assignable.map((c, i) => (
               <span key={c.id} className="mr-2">
                 <b>{i + 1}</b> {c.label.replace(/^Every /, "")}
@@ -205,7 +205,7 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
               <b>u</b> undo
             </span>
           </p>
-          <span className="whitespace-nowrap text-[11px] text-muted-foreground">
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
             {queue.length.toLocaleString(DISPLAY_LOCALE)} left here
           </span>
         </div>
@@ -245,13 +245,13 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
           >
             <div className="flex items-baseline justify-between border-b border-border/60 px-3 py-2">
               <h2 className="truncate text-[12px] font-medium">{col.label}</h2>
-              <span className="text-[11px] tabular-nums text-muted-foreground">
+              <span className="text-xs tabular-nums text-muted-foreground">
                 {col.total.toLocaleString(DISPLAY_LOCALE)}
               </span>
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto p-2">
               {col.cards.length === 0 ? (
-                <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                   No contacts with this frequency
                 </p>
               ) : (
@@ -300,7 +300,7 @@ export function KeepInTouchBoard({ board }: { board: KeepInTouchBoard }) {
                 })
               )}
               {col.total > col.cards.length ? (
-                <p className="px-2 py-2 text-center text-[11px] text-muted-foreground">
+                <p className="px-2 py-2 text-center text-xs text-muted-foreground">
                   showing {col.cards.length} of {col.total.toLocaleString(DISPLAY_LOCALE)}
                 </p>
               ) : null}

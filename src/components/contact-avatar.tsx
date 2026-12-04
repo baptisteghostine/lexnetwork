@@ -17,8 +17,8 @@ const BG = [
 ];
 
 const SIZES = {
-  sm: "size-6 text-[10px]",
-  md: "size-8 text-[11px]",
+  sm: "size-6 text-[11px]",
+  md: "size-8 text-xs",
   lg: "size-14 text-lg",
   xl: "size-20 text-2xl",
 } as const;

@@ -274,3 +274,31 @@ export async function sendNetworkUpdatesNowAction(): Promise<NetworkUpdatesState
     return { error: err instanceof Error ? err.message : "Send failed." };
   }
 }
+
+/**
+ * First use: take the timezone of the browser the owner is looking at
+ * Rolo through. Until a timezone is chosen "today" is the server's day,
+ * which for a new account somewhere else puts everyone due on the wrong
+ * date. Only ever fills an empty setting — once chosen, it is the
+ * owner's to change in Settings.
+ */
+export async function adoptBrowserTimezoneAction(timezone: string): Promise<void> {
+  await requireAuth();
+  if (getSetting<string>("timezone") !== undefined) return;
+  if (typeof timezone !== "string" || timezone.length > 64) return;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezone });
+  } catch {
+    return;
+  }
+  setSetting("timezone", timezone);
+  ensureDigestJob(Date.now());
+  revalidatePath("/", "layout");
+}
+
+/** "Hide" on the getting-started card (SPEC §12a). It stays hidden; the pages it pointed to are all in the sidebar. */
+export async function dismissOnboardingAction(): Promise<void> {
+  await requireAuth();
+  setSetting("onboarding.dismissed_at", Date.now());
+  revalidatePath("/today");
+}

@@ -11,7 +11,7 @@ export function TalkingPoints({ points }: { points: string[] }) {
   if (points.length === 0) return null;
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
         Talking points{" "}
         <span className="normal-case tracking-normal italic">
           — AI-drafted, check before you use them

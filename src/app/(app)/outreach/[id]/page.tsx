@@ -9,6 +9,7 @@ import { STAGE_LABEL, STAGE_ORDER, type Stage } from "@/lib/outreach/stage";
 import { ownerTimezone } from "@/lib/settings";
 import { formatInZone, localDateKey, now as currentTime } from "@/lib/time";
 import { campaignPipeline, type PipelineMember } from "@/server/outreach-core";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -56,20 +57,24 @@ export default async function CampaignPage({ params }: PageProps<"/outreach/[id]
 
   return (
     <div>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">
-          <Link href="/outreach" className="text-muted-foreground hover:text-foreground">
-            Outreach
-          </Link>
-          <span className="mx-1.5 text-muted-foreground">/</span>
-          {campaign.name}
-        </h1>
-        <span className="text-xs text-muted-foreground">
-          {members.length} {members.length === 1 ? "person" : "people"} · started {formatInZone(zone, campaign.startedAt, { day: "numeric", month: "short", year: "numeric" })}
-          {campaign.archivedAt !== null ? " · archived" : ""}
-        </span>
-      </header>
-      <div className="max-w-3xl space-y-6 px-5 py-4">
+      <PageHeader
+        title={
+          <>
+            <Link href="/outreach" className="font-normal text-muted-foreground hover:text-foreground">
+              Outreach
+            </Link>
+            <span className="mx-1.5 font-normal text-muted-foreground">/</span>
+            {campaign.name}
+          </>
+        }
+        meta={
+          <>
+            {members.length} {members.length === 1 ? "person" : "people"} · started {formatInZone(zone, campaign.startedAt, { day: "numeric", month: "short", year: "numeric" })}
+            {campaign.archivedAt !== null ? " · archived" : ""}
+          </>
+        }
+      />
+      <div className="mx-auto w-full max-w-3xl space-y-7 px-5 py-5">
         <section className="space-y-2">
           <p className="text-[13px] font-medium">{campaign.goal}</p>
           {campaign.briefMd ? (
@@ -106,15 +111,15 @@ export default async function CampaignPage({ params }: PageProps<"/outreach/[id]
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {[m.title, m.company].filter(Boolean).join(" · ")}
                     </span>
-                    {m.firmTier ? <span className="rounded border border-border px-1 text-[10px] uppercase tracking-wide text-muted-foreground">{m.firmTier}</span> : null}
-                    {m.email === null && !m.guess ? <span className="text-[11px] text-amber-600 dark:text-amber-400">no email</span> : null}
+                    {m.firmTier ? <span className="rounded border border-border px-1 text-[11px] uppercase tracking-wide text-muted-foreground">{m.firmTier}</span> : null}
+                    {m.email === null && !m.guess ? <span className="text-xs text-amber-600 dark:text-amber-400">no email</span> : null}
                     {m.email === null && m.guess ? (
-                      <span className="basis-full text-[11px]">
+                      <span className="basis-full text-xs">
                         <EmailGuess contactId={m.contactId} guess={{ email: m.guess.email, strength: m.guess.strength, evidence: m.guess.evidence }} compact />
                       </span>
                     ) : null}
                     <span className="flex-1" />
-                    <span className="text-[11px] text-muted-foreground">{detail(m, zone)}</span>
+                    <span className="text-xs text-muted-foreground">{detail(m, zone)}</span>
                   </li>
                 ))}
               </ol>

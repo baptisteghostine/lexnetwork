@@ -67,7 +67,7 @@ function RunRow({ run }: { run: SyncRunSummary }) {
             and selectable, rather than truncating exactly where the
             useful part starts. */}
         {run.error ? (
-          <span className="mt-0.5 block whitespace-pre-wrap break-words font-mono text-[11px] text-red-600 dark:text-red-400">
+          <span className="mt-0.5 block whitespace-pre-wrap break-words font-mono text-xs text-red-600 dark:text-red-400">
             {run.error}
           </span>
         ) : null}
@@ -356,7 +356,7 @@ function ExtensionPairing({
     <div className="space-y-2 rounded-md border border-border p-3">
       <div className="flex items-baseline justify-between">
         <h3 className="text-[13px] font-medium">Browser extension</h3>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           the only LinkedIn sync that works
         </span>
       </div>
@@ -370,7 +370,7 @@ function ExtensionPairing({
         then paste this token into its popup.
       </p>
       <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded border border-border bg-muted px-2 py-1 font-mono text-[11px]">
+        <code className="min-w-0 flex-1 truncate rounded border border-border bg-muted px-2 py-1 font-mono text-xs">
           {shown ? token : "•".repeat(32)}
         </code>
         <Button size="sm" variant="ghost" onClick={() => setShown((s) => !s)}>
@@ -467,7 +467,7 @@ function EnrichControls({ data }: { data: EnrichStatus }) {
         </span>
       </div>
       {data.linkedInContacts > 0 && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {data.located} of {data.linkedInContacts} LinkedIn contacts have a
           location
           {remaining > 0
@@ -490,7 +490,7 @@ function GeocodeCard({ data }: { data: GeocodeStatus }) {
     <div className="space-y-2 rounded-md border border-border p-3">
       <div className="flex items-baseline justify-between">
         <h3 className="text-[13px] font-medium">City placement</h3>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           OpenStreetMap · free, no account
         </span>
       </div>
@@ -519,7 +519,7 @@ function GeocodeCard({ data }: { data: GeocodeStatus }) {
         </span>
       </label>
       {data.contactsWithLocation > 0 && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {data.contactsPlaced} of {data.contactsWithLocation} contacts with a
           location are pinned
           {data.enabled && left > 0 ? ` · ${left} queued` : ""}
@@ -552,14 +552,14 @@ function MapboxCard({ configured }: { configured: boolean }) {
     <div className="space-y-2 rounded-md border border-border p-3">
       <div className="flex items-baseline justify-between">
         <h3 className="text-[13px] font-medium">Map rendering</h3>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {configured ? "Mapbox globe" : "built-in map"}
         </span>
       </div>
       <p className="text-xs text-muted-foreground">
         Paste a Mapbox <span className="font-medium">public token</span>{" "}
         (starts with <code>pk.</code>) and the Map tab becomes the
-        interactive Dex-style globe — zoom, pan, tiles. Find it at{" "}
+        interactive globe — zoom, pan, city-level tiles. Find it at{" "}
         <a
           href="https://account.mapbox.com/access-tokens/"
           target="_blank"

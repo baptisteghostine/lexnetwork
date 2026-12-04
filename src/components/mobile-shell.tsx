@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 
+import { Brand } from "@/components/brand";
 import { SearchTrigger } from "@/components/command-palette";
 
 // Phone-width app chrome (SPEC §12 responsive note): below md the fixed
@@ -49,11 +50,8 @@ export function MobileShell({ children }: { children: React.ReactNode }) {
         >
           <Menu className="size-4.5" />
         </button>
-        <Link
-          href="/today"
-          className="flex-1 text-sm font-semibold tracking-tight text-primary"
-        >
-          Rolo
+        <Link href="/today" className="flex-1" aria-label="Rolo — Today">
+          <Brand />
         </Link>
         <SearchTrigger variant="icon" />
       </div>
@@ -65,11 +63,9 @@ export function MobileShell({ children }: { children: React.ReactNode }) {
             onClick={() => setOpen(false)}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="absolute inset-y-0 left-0 flex w-64 flex-col overflow-y-auto border-r border-border bg-card shadow-xl">
+          <div className="absolute inset-y-0 left-0 flex w-64 flex-col overflow-y-auto border-r border-border bg-sidebar shadow-xl">
             <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-sm font-semibold tracking-tight text-primary">
-                Rolo
-              </span>
+              <Brand />
               <button
                 aria-label="Close menu"
                 onClick={() => setOpen(false)}

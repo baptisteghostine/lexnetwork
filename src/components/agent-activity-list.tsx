@@ -50,7 +50,7 @@ function Row({ entry }: { entry: ActivityEntry }) {
           <p className={`text-[13px] ${entry.undone || entry.status === "rejected" ? "text-muted-foreground line-through" : "font-medium"}`}>
             {entry.summary}
           </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {entry.at}
             {entry.contactId && entry.contactName ? (
               <>
@@ -64,7 +64,7 @@ function Row({ entry }: { entry: ActivityEntry }) {
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {badge ? (
-            <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}>{badge.text}</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
           ) : null}
           {entry.status === "queued" ? (
             <>
@@ -85,7 +85,7 @@ function Row({ entry }: { entry: ActivityEntry }) {
       </div>
       {entry.details.length > 0 ? (
         <details className="mt-1.5 text-xs" open={entry.status === "queued"}>
-          <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+          <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
             {entry.status === "queued" ? "What it wants to write" : "Details"}
           </summary>
           <dl className="mt-1.5 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 rounded-md border border-border/60 bg-accent/20 px-2.5 py-2">

@@ -43,12 +43,12 @@ export function AiNoteSummary({
     <div className="mb-1.5">
       {summary ? (
         <div className="rounded-md border border-border/60 bg-accent/40 px-2.5 py-2">
-          <p className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             <Sparkles className="size-3" /> AI summary
           </p>
           <p className="text-[13px] leading-relaxed">{summary}</p>
           <button
-            className="mt-1 text-[11px] text-muted-foreground hover:text-foreground"
+            className="mt-1 text-xs text-muted-foreground hover:text-foreground"
             disabled={pending}
             onClick={generate}
           >
@@ -59,7 +59,7 @@ export function AiNoteSummary({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 px-1.5 text-[11px] text-muted-foreground"
+          className="h-6 px-1.5 text-xs text-muted-foreground"
           disabled={pending}
           onClick={generate}
         >

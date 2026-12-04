@@ -48,7 +48,7 @@ export function TodaySuggestions({
                   {s.name ?? s.email}
                 </span>
                 {s.name ? (
-                  <span className="min-w-0 text-[11px] text-muted-foreground md:truncate">{s.email}</span>
+                  <span className="min-w-0 text-xs text-muted-foreground md:truncate">{s.email}</span>
                 ) : null}
               </span>
               <span className="text-[12px] text-muted-foreground md:truncate">
@@ -61,7 +61,7 @@ export function TodaySuggestions({
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 onClick={() => run(() => approveSuggestionAction(s.id))}
               >
                 Add to Rolo
@@ -80,7 +80,7 @@ export function TodaySuggestions({
         ))}
       </ol>
       {showAllLink && total > items.length ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           <Link href="/people-you-met" className="hover:underline">
             {total - items.length} more →
           </Link>

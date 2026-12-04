@@ -40,15 +40,15 @@ export function NewCampaignForm() {
       }}
     >
       <div className="space-y-1">
-        <Label htmlFor="campaign-name" className="text-[11px]">Name</Label>
+        <Label htmlFor="campaign-name" className="text-xs">Name</Label>
         <Input id="campaign-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Tech investment banking — autumn" maxLength={80} required />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="campaign-goal" className="text-[11px]">Goal, in one line</Label>
+        <Label htmlFor="campaign-goal" className="text-xs">Goal, in one line</Label>
         <Input id="campaign-goal" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Coffee chats with TMT bankers at the top firms" maxLength={200} required />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="campaign-brief" className="text-[11px]">Brief (optional): who fits, the angle, what you are asking for</Label>
+        <Label htmlFor="campaign-brief" className="text-xs">Brief (optional): who fits, the angle, what you are asking for</Label>
         <Textarea id="campaign-brief" value={brief} onChange={(e) => setBrief(e.target.value)} rows={4} maxLength={8000} />
       </div>
       <Button type="submit" size="sm" disabled={pending}>
@@ -91,7 +91,7 @@ export function CampaignEditor({
         <Input aria-label="Goal" value={goal} onChange={(e) => setGoal(e.target.value)} maxLength={200} required />
         <Textarea aria-label="Brief" value={brief} onChange={(e) => setBrief(e.target.value)} rows={8} maxLength={8000} />
         <div className="space-y-1">
-          <Label htmlFor="campaign-started" className="text-[11px]">Count what was sent since</Label>
+          <Label htmlFor="campaign-started" className="text-xs">Count what was sent since</Label>
           <Input id="campaign-started" type="date" value={startedOn} onChange={(e) => setStartedOn(e.target.value)} className="h-8 w-40" required />
           <p className="text-muted-foreground">Emails from before this day are not part of this campaign. Move it back if you started writing to these people earlier.</p>
         </div>
@@ -123,22 +123,22 @@ export function OutreachSettingsForm({ nudgeAfterDays, dormantAfterDays, bcc }: 
     >
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
-          <Label htmlFor="outreach-nudge" className="text-[11px]">Follow-up is due after (days)</Label>
+          <Label htmlFor="outreach-nudge" className="text-xs">Follow-up is due after (days)</Label>
           <Input id="outreach-nudge" type="number" min={1} max={60} value={nudge} onChange={(e) => setNudge(e.target.value)} className="h-8 w-24" />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="outreach-dormant" className="text-[11px]">Counts as &ldquo;no reply&rdquo; after (days)</Label>
+          <Label htmlFor="outreach-dormant" className="text-xs">Counts as &ldquo;no reply&rdquo; after (days)</Label>
           <Input id="outreach-dormant" type="number" min={2} max={365} value={dormant} onChange={(e) => setDormant(e.target.value)} className="h-8 w-24" />
         </div>
         <div className="min-w-56 flex-1 space-y-1">
-          <Label htmlFor="outreach-bcc" className="text-[11px]">BCC on every draft (optional)</Label>
+          <Label htmlFor="outreach-bcc" className="text-xs">BCC on every draft (optional)</Label>
           <Input id="outreach-bcc" type="email" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="your-forwarding-address@gmail.com" className="h-8" />
         </div>
         <Button type="submit" size="sm" variant="outline" disabled={pending}>Save</Button>
       </div>
       <p className="text-muted-foreground">
         A BCC to the mailbox Claude reads means each email you send arrives there at once, with its real recipient and time —
-        no forwarding by hand. Check once that your school&apos;s Outlook keeps the BCC when it opens the draft.
+        no forwarding by hand. Check once that your mail program keeps the BCC when it opens the draft.
       </p>
       <Result result={result} />
     </form>

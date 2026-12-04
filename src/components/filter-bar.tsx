@@ -255,7 +255,7 @@ export function FilterBar({
               Added this year
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[10px] text-muted-foreground">
+            <DropdownMenuLabel className="text-[11px] text-muted-foreground">
               Location radius needs a geocoder (not configured)
             </DropdownMenuLabel>
           </DropdownMenuContent>

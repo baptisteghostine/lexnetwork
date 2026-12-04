@@ -284,7 +284,7 @@ export function NoteEditor({
 
   return (
     <div className="group rounded-md border border-border bg-card/50 p-3">
-      <div className="mb-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+      <div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
         <span>Note · {created}</span>
         <label className="flex cursor-pointer items-center gap-1">
           <input
@@ -423,7 +423,7 @@ export function NoteEditor({
                     }}
                   >
                     <span className="font-medium">{r.label}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">
+                    <span className="truncate text-xs text-muted-foreground">
                       {r.detail}
                     </span>
                   </button>

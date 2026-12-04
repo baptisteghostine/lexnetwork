@@ -3,20 +3,23 @@ import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
 import { getPasswordHash } from "@/lib/auth";
 import { setupPasswordAction } from "@/server/auth";
+import { AuthSplit } from "@/components/auth-split";
 
 export const dynamic = "force-dynamic";
 
 export default function SetupPage() {
   if (getPasswordHash()) redirect("/login");
   return (
+    <AuthSplit>
     <div className="space-y-5">
       <div className="space-y-1">
-        <h1 className="text-lg font-semibold">Welcome to Rolo</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Welcome to Rolo</h1>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          Choose the password that protects your Rolo. Make it long — it is the only key.
+        </p>
         <p className="text-xs text-muted-foreground">
-          Create the password that protects this instance. To change or reset
-          it later, run{" "}
-          <code className="font-mono">npm run reset-password</code> on the
-          server.
+          Running your own copy? A forgotten password is reset on the server with{" "}
+          <code className="font-mono">npm run reset-password</code>.
         </p>
       </div>
       <AuthForm
@@ -37,5 +40,6 @@ export default function SetupPage() {
         submitLabel="Create password"
       />
     </div>
+    </AuthSplit>
   );
 }

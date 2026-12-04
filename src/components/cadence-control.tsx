@@ -102,7 +102,7 @@ export function CadenceControl({
                   {l}
                   {/* Dex pattern: always show the exact resulting date. */}
                   {menuNow !== null && (
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {fmt(snoozeUntil(p, menuNow), { month: "short", day: "numeric" })}
                     </span>
                   )}
@@ -120,7 +120,7 @@ export function CadenceControl({
       </DropdownMenu>
       {/* recompute clears consumed snoozes, so non-null means still active */}
       {snoozedUntil !== null && (
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           snoozed → {fmt(snoozedUntil, { dateStyle: "medium" })}
         </span>
       )}

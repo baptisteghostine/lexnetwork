@@ -1,6 +1,7 @@
 import { DuplicatesQueue } from "@/components/duplicates-queue";
 import { requireAuth } from "@/lib/auth";
 import { readDuplicates } from "@/server/dedupe";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -10,16 +11,11 @@ export default async function DuplicatesPage() {
   const { queue, recentMerges } = await readDuplicates();
   return (
     <div>
-      <header className="flex items-center justify-between border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">
-          Duplicates
-          {queue.length > 0 && (
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
-              {queue.length} suggestion{queue.length === 1 ? "" : "s"}
-            </span>
-          )}
-        </h1>
-      </header>
+      <PageHeader
+        title="Duplicates"
+        meta={queue.length > 0 ? `${queue.length} suggestion${queue.length === 1 ? "" : "s"}` : null}
+        description="The same person twice? Merge the two into one. Every merge can be undone."
+      />
       <DuplicatesQueue queue={queue} recentMerges={recentMerges} />
     </div>
   );

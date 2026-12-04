@@ -36,9 +36,9 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-1">
-      <p className="text-[11px] font-medium text-muted-foreground">{label}</p>
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded border border-border bg-muted px-2 py-1 font-mono text-[11px]">
+        <code className="min-w-0 flex-1 truncate rounded border border-border bg-muted px-2 py-1 font-mono text-xs">
           {value}
         </code>
         <Button
@@ -154,12 +154,12 @@ function AutopilotCard({ autopilot }: { autopilot: ConnectorAutopilot }) {
                 </span>
               ) : null}
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Reading mail twice adds nothing twice: what is already in Rolo is recognised.
             </p>
           </div>
           <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-muted-foreground">Set it up in Claude</p>
+            <p className="text-xs font-medium text-muted-foreground">Set it up in Claude</p>
             <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
               <li>Create a scheduled task for weekdays — a morning and a late-afternoon run is enough.</li>
               <li>
@@ -174,7 +174,7 @@ function AutopilotCard({ autopilot }: { autopilot: ConnectorAutopilot }) {
               data-testid="autopilot-prompt"
               value={autopilot.prompt}
               rows={8}
-              className="w-full resize-y rounded border border-border bg-muted px-2 py-1.5 font-mono text-[11px] leading-relaxed"
+              className="w-full resize-y rounded border border-border bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed"
             />
             <Button
               size="sm"
@@ -201,7 +201,7 @@ function GrantRow({ grant }: { grant: ConnectorGrant }) {
     <li className="flex flex-wrap items-center justify-between gap-2 py-2">
       <div className="min-w-0">
         <p className="truncate text-[13px] font-medium">{grant.clientName}</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {grant.scope.split(" ").includes("write") ? "Read and add" : "Read-only"} · connected{" "}
           {grant.connectedAt}
           {grant.lastUsed ? ` · last used ${grant.lastUsed}` : " · not used yet"}
@@ -363,7 +363,7 @@ export function ConnectorPanel({
                 <span className="min-w-0 text-muted-foreground">
                   <span className="text-foreground">{c.summary ?? c.tool}</span> · {c.at}
                   {c.error ? (
-                    <span className="mt-0.5 block whitespace-pre-wrap break-words font-mono text-[11px]">
+                    <span className="mt-0.5 block whitespace-pre-wrap break-words font-mono text-xs">
                       {c.error}
                     </span>
                   ) : null}

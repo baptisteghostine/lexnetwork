@@ -87,7 +87,7 @@ export function ContactForm({
   };
 
   return (
-    <form action={formAction} className="max-w-2xl space-y-6 px-5 py-4">
+    <form action={formAction} className="mx-auto w-full max-w-2xl space-y-6 px-5 py-5">
       <input type="hidden" name="payload" value={JSON.stringify(form)} />
 
       <section className="grid grid-cols-2 gap-3">
@@ -204,7 +204,7 @@ export function ContactForm({
               }}
             />
             {i === 0 && (
-              <span className="text-[10px] uppercase text-muted-foreground">
+              <span className="text-[11px] uppercase text-muted-foreground">
                 primary
               </span>
             )}
@@ -246,7 +246,7 @@ export function ContactForm({
               }}
             />
             {i === 0 && (
-              <span className="text-[10px] uppercase text-muted-foreground">
+              <span className="text-[11px] uppercase text-muted-foreground">
                 primary
               </span>
             )}

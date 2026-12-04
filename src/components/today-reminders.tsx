@@ -56,7 +56,7 @@ export function TodayReminders({
               {r.contactId && r.contactName ? (
                 <Link
                   href={`/contacts/${r.contactId}`}
-                  className="flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <ContactAvatar
                     contactId={r.contactId}
@@ -71,7 +71,7 @@ export function TodayReminders({
             <span className="flex basis-full items-center justify-end gap-1 md:basis-auto md:gap-3">
               <span
                 className={cn(
-                  "text-[11px] tabular-nums",
+                  "text-xs tabular-nums",
                   overdueDays > 0
                     ? "font-medium text-overdue"
                     : "text-muted-foreground"
@@ -95,7 +95,7 @@ export function TodayReminders({
                     variant="ghost"
                     size="sm"
                     disabled={pending}
-                    className="h-7 px-2 text-[11px] text-muted-foreground"
+                    className="h-7 px-2 text-xs text-muted-foreground"
                   >
                     Snooze
                   </Button>

@@ -43,7 +43,7 @@ function Side({ c }: { c: ContactSummary }) {
       >
         {c.displayName}
         {c.archived && (
-          <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+          <span className="ml-1 text-xs font-normal text-muted-foreground">
             (archived)
           </span>
         )}
@@ -99,7 +99,7 @@ export function DuplicatesQueue({
     });
 
   return (
-    <div className="max-w-3xl space-y-5 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-5">
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
@@ -224,7 +224,7 @@ export function DuplicatesQueue({
                 <p className="text-xs font-medium tabular-nums">
                   {(p.score * 100).toFixed(0)}%
                 </p>
-                <p className="truncate text-[11px] text-muted-foreground">
+                <p className="truncate text-xs text-muted-foreground">
                   {p.reasons.map(reasonLabel).join(", ")}
                 </p>
               </div>

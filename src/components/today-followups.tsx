@@ -57,7 +57,7 @@ export function TodayFollowups({ items, timezone }: { items: FollowupItem[]; tim
                 {i < item.contacts.length - 1 ? "," : "?"}
               </span>
             ))}
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {item.summary ?? "(no title)"} · {whenLabel(item.startsAt, timezone)}
             </span>
           </div>
@@ -91,7 +91,7 @@ export function TodayFollowups({ items, timezone }: { items: FollowupItem[]; tim
             >
               Skip
             </Button>
-            {message[item.id] && <span className="text-[11px] text-muted-foreground">{message[item.id]}</span>}
+            {message[item.id] && <span className="text-xs text-muted-foreground">{message[item.id]}</span>}
           </div>
         </li>
       ))}

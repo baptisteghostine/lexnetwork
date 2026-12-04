@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 
@@ -98,6 +98,7 @@ export function ReminderForm({
   }, [contactQuery]);
 
   const rrule = recurrence === "custom" ? customRrule : recurrence;
+  const fieldId = useId();
 
   return (
     <form
@@ -136,117 +137,142 @@ export function ReminderForm({
           router.refresh();
         });
       }}
-      className="space-y-3 rounded-md border border-border bg-card/40 p-3"
+      className="space-y-3 rounded-lg border border-border bg-card p-3 shadow-xs"
     >
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-48 flex-1 space-y-1">
-          <Label className="text-[11px] text-muted-foreground">Reminder</Label>
+      <div
+        className={
+          initial?.lockRecurrence
+            ? "grid gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_7.5rem]"
+            : "grid gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_7.5rem_10rem]"
+        }
+      >
+        <div className="space-y-1">
+          <Label htmlFor={`${fieldId}-title`} className="block text-xs text-muted-foreground">
+            Reminder
+          </Label>
           <Input
+            id={`${fieldId}-title`}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Follow up about the intro…"
             required
           />
         </div>
-        <div className="flex-1 space-y-1 sm:flex-none">
-          <Label className="text-[11px] text-muted-foreground">Date</Label>
+        <div className="space-y-1">
+          <Label htmlFor={`${fieldId}-date`} className="block text-xs text-muted-foreground">
+            Date
+          </Label>
           <Input
+            id={`${fieldId}-date`}
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
             required
-            className="w-full sm:w-36"
           />
         </div>
-        <div className="flex-1 space-y-1 sm:flex-none">
-          <Label className="text-[11px] text-muted-foreground">Time</Label>
+        <div className="space-y-1">
+          <Label htmlFor={`${fieldId}-time`} className="block text-xs text-muted-foreground">
+            Time <span className="font-normal">(9:00 if empty)</span>
+          </Label>
           <Input
+            id={`${fieldId}-time`}
             type="time"
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            className="w-full sm:w-28"
           />
         </div>
         {!initial?.lockRecurrence && (
-        <div className="flex-1 space-y-1 sm:flex-none">
-          <Label className="text-[11px] text-muted-foreground">Repeats</Label>
-          <select
-            value={recurrence}
-            onChange={(e) => setRecurrence(e.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-transparent px-2 text-[13px] sm:w-auto"
-          >
-            {RECURRENCE.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${fieldId}-repeat`} className="block text-xs text-muted-foreground">
+              Repeats
+            </Label>
+            <select
+              id={`${fieldId}-repeat`}
+              value={recurrence}
+              onChange={(e) => setRecurrence(e.target.value)}
+              className="h-8 w-full rounded-md border border-input bg-transparent px-2 text-[13px] shadow-xs"
+            >
+              {RECURRENCE.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
-        <Button type="submit" size="sm" disabled={pending || !title || !date} className="basis-full sm:basis-auto">
-          {initial ? (pending ? "Saving…" : "Save") : pending ? "Adding…" : "Add reminder"}
-        </Button>
-        {initial && onDone ? (
-          <Button type="button" variant="ghost" size="sm" onClick={onDone} className="basis-full sm:basis-auto">
-            Cancel
-          </Button>
-        ) : null}
       </div>
 
       {recurrence === "custom" && (
-        <Input
-          value={customRrule}
-          onChange={(e) => setCustomRrule(e.target.value)}
-          placeholder="FREQ=MONTHLY;BYDAY=2TU (2nd Tuesday monthly)"
-          className="font-mono text-[12px]"
-        />
+        <div className="space-y-1">
+          <Label htmlFor={`${fieldId}-rule`} className="block text-xs text-muted-foreground">
+            Custom rule, in calendar (RRULE) form
+          </Label>
+          <Input
+            id={`${fieldId}-rule`}
+            value={customRrule}
+            onChange={(e) => setCustomRrule(e.target.value)}
+            placeholder="FREQ=MONTHLY;BYDAY=2TU (2nd Tuesday monthly)"
+            className="font-mono text-xs"
+          />
+        </div>
       )}
 
-      <div className="relative">
-        {contact ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-[12px]">
-            For {contact.name}
-            <button
-              type="button"
-              aria-label="Detach contact"
-              onClick={() => setContact(null)}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
-          </span>
-        ) : (
-          <Input
-            value={contactQuery}
-            onChange={(e) => {
-              setContactQuery(e.target.value);
-              if (!e.target.value.trim()) {
-                seq.current++;
-                setContactHits([]);
-              }
-            }}
-            placeholder="Attach a contact (optional) — type to search"
-            className="sm:max-w-xs"
-          />
-        )}
-        {!contact && contactHits.length > 0 && (
-          <div className="absolute z-10 mt-1 w-full rounded-md sm:max-w-xs border border-border bg-popover p-1 shadow-md">
-            {contactHits.map((c) => (
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          {contact ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs">
+              About {contact.name}
               <button
-                key={c.id}
                 type="button"
-                onClick={() => {
-                  setContact(c);
-                  setContactQuery("");
-                  setContactHits([]);
-                }}
-                className="block w-full rounded px-2 py-1 text-left text-[13px] hover:bg-accent"
+                aria-label="Detach contact"
+                onClick={() => setContact(null)}
+                className="text-muted-foreground hover:text-foreground"
               >
-                {c.name}
+                <X className="size-3" />
               </button>
-            ))}
-          </div>
-        )}
+            </span>
+          ) : (
+            <Input
+              value={contactQuery}
+              onChange={(e) => {
+                setContactQuery(e.target.value);
+                if (!e.target.value.trim()) {
+                  seq.current++;
+                  setContactHits([]);
+                }
+              }}
+              aria-label="Attach a contact"
+              placeholder="About someone? Type a name (optional)"
+              className="sm:max-w-xs"
+            />
+          )}
+          {!contact && contactHits.length > 0 && (
+            <div className="absolute z-10 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-md sm:max-w-xs">
+              {contactHits.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    setContact(c);
+                    setContactQuery("");
+                    setContactHits([]);
+                  }}
+                  className="block w-full rounded px-2 py-1 text-left text-[13px] hover:bg-accent"
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {initial && onDone ? (
+          <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+            Cancel
+          </Button>
+        ) : null}
+        <Button type="submit" size="sm" disabled={pending || !title || !date}>
+          {initial ? (pending ? "Saving…" : "Save") : pending ? "Adding…" : "Add reminder"}
+        </Button>
       </div>
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}

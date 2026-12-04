@@ -36,7 +36,7 @@ export function ProfileCard({
   return (
     <section className="space-y-1.5 rounded-md border border-border bg-accent/20 px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           <Sparkles className="size-3" />
           What I know
           {updatedAt ? (
@@ -45,7 +45,7 @@ export function ProfileCard({
             </span>
           ) : null}
         </h2>
-        <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[11px]" disabled={pending} onClick={refresh}>
+        <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={pending} onClick={refresh}>
           <RefreshCw className={`size-3 ${pending ? "animate-spin" : ""}`} />
           {card ? "Refresh" : "Write it"}
         </Button>

@@ -51,7 +51,7 @@ export function AiPanel({
     });
 
   return (
-    <div className="max-w-3xl space-y-6 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-7 px-5 py-5">
       {enabled && (
         <section className="space-y-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -144,7 +144,7 @@ export function AiPanel({
                   {s.tagName}
                 </Badge>
                 {s.isNewTag && (
-                  <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[10px] font-semibold text-primary">
+                  <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[11px] font-semibold text-primary">
                     new tag
                   </span>
                 )}
@@ -161,7 +161,7 @@ export function AiPanel({
                   {s.rationale}
                 </span>
                 {s.fromAgent ? null : (
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {(s.confidence * 100).toFixed(0)}%
                   </span>
                 )}
@@ -229,7 +229,7 @@ export function AiPanel({
                   </span>
                 </button>
                 {expanded === c.id && (
-                  <div className="space-y-1 border-t border-border/60 px-2.5 py-1.5 text-[11px]">
+                  <div className="space-y-1 border-t border-border/60 px-2.5 py-1.5 text-xs">
                     {c.error && (
                       <p className="text-red-600 dark:text-red-400">
                         {c.error}

@@ -96,7 +96,7 @@ export function CustomFieldValues({
               />
             )}
             {errors[f.id] ? (
-              <p className="mt-0.5 text-[11px] text-destructive">
+              <p className="mt-0.5 text-xs text-destructive">
                 {errors[f.id]}
               </p>
             ) : null}

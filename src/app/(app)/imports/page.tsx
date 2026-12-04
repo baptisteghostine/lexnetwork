@@ -10,6 +10,7 @@ import type { ImportStats } from "@/lib/imports/types";
 import { formatInZone, now as currentTime } from "@/lib/time";
 import { reclaimStaleRuns } from "@/server/import-engine";
 import { ownerTimezone } from "@/lib/settings";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -60,9 +61,10 @@ export default async function ImportsPage() {
 
   return (
     <div>
-      <header className="border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">Imports</h1>
-      </header>
+      <PageHeader
+        title="Imports"
+        description="Bring your people in from a file. Importing again only adds what is new — nothing you typed by hand is ever overwritten."
+      />
       <LinkedInImportCard
         daysAgo={
           lastLinkedIn
@@ -72,7 +74,7 @@ export default async function ImportsPage() {
       />
       <ImportFlow />
       {runs.length > 0 && (
-        <section className="max-w-3xl space-y-2 px-5 pb-6">
+        <section className="mx-auto w-full max-w-3xl space-y-2 px-5 pb-6">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             History
           </h2>
@@ -94,7 +96,7 @@ export default async function ImportsPage() {
                       {r.fileName ?? "—"}
                     </span>
                     {stats && (
-                      <span className="order-last text-[11px] text-muted-foreground md:order-none">
+                      <span className="order-last text-xs text-muted-foreground md:order-none">
                         {stats.new} new · {stats.updated} updated ·{" "}
                         {stats.unchanged} unchanged
                         {stats.conflicts > 0 && (
@@ -106,11 +108,11 @@ export default async function ImportsPage() {
                       </span>
                     )}
                     <span
-                      className={`order-last text-[11px] md:order-none ${r.status === "success" ? "text-success" : r.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+                      className={`order-last text-xs md:order-none ${r.status === "success" ? "text-success" : r.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                     >
                       {r.status}
                     </span>
-                    <span className="order-last text-[11px] text-muted-foreground md:order-none">
+                    <span className="order-last text-xs text-muted-foreground md:order-none">
                       {formatInZone(tz, r.startedAt, { dateStyle: "medium", timeStyle: "short" })}
                     </span>
                   </Link>

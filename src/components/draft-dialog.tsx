@@ -92,7 +92,7 @@ export function DraftDialog({
         <DialogHeader>
           <DialogTitle className="text-sm">Draft in your voice</DialogTitle>
         </DialogHeader>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Written from your notes, their history and your style guide — edit anything, then
           copy or open where you&rsquo;ll send it. Nothing is sent from here.
         </p>
@@ -118,7 +118,7 @@ export function DraftDialog({
           <div className="space-y-4">
             <section className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Message
                 </h3>
                 <div className="flex items-center gap-1">
@@ -140,7 +140,7 @@ export function DraftDialog({
               />
               {result.draft.alternatives.length > 0 && (
                 <div className="space-y-1">
-                  <p className="text-[11px] text-muted-foreground">Other openings:</p>
+                  <p className="text-xs text-muted-foreground">Other openings:</p>
                   {result.draft.alternatives.map((alt, i) => (
                     <button
                       key={i}
@@ -161,7 +161,7 @@ export function DraftDialog({
             </section>
             <section className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Email
                 </h3>
                 <div className="flex items-center gap-1">
@@ -186,7 +186,7 @@ export function DraftDialog({
                 className="w-full resize-y rounded-md border border-input bg-transparent px-2.5 py-2 text-[13px] leading-relaxed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               />
               {!result.email && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   No email on file — Gmail opens without a recipient.
                 </p>
               )}

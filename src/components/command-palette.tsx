@@ -89,11 +89,11 @@ export function SearchTrigger({
       <button
         type="button"
         onClick={openPalette}
-        className="mx-2 mb-1 flex items-center gap-2 rounded-md border border-border/60 px-2 py-1.5 text-left text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground [&_svg]:size-3.5"
+        className="mx-2 mb-1.5 flex items-center gap-2 rounded-md border border-border bg-background px-2 py-1.5 text-left text-[13px] text-muted-foreground shadow-xs hover:text-foreground [&_svg]:size-3.5"
       >
         <Search />
         <span className="flex-1">Search</span>
-        <kbd className="hidden rounded border border-border px-1 py-px text-[10px] md:inline">
+        <kbd className="hidden rounded border border-border px-1 py-px text-[11px] md:inline">
           ⌘K
         </kbd>
       </button>
@@ -289,7 +289,7 @@ export function CommandPalette() {
             <button
               type="button"
               onClick={() => setIncludeArchived((v) => !v)}
-              className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] ${
+              className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${
                 includeArchived
                   ? "border-foreground/40 text-foreground"
                   : "border-border text-muted-foreground hover:text-foreground"
@@ -298,13 +298,13 @@ export function CommandPalette() {
             >
               {includeArchived ? "archived: on" : "archived: off"}
             </button>
-            <kbd className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <kbd className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
               esc
             </kbd>
           </div>
           <div className="max-h-80 overflow-y-auto p-1.5">
             {hits.length > 0 && (
-              <p className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Contacts
               </p>
             )}
@@ -327,13 +327,13 @@ export function CommandPalette() {
                 {c.starred ? (
                   <Star className="size-3 shrink-0 fill-warning text-warning" />
                 ) : null}
-                <span className="flex-1 truncate text-right text-[11px] text-muted-foreground">
+                <span className="flex-1 truncate text-right text-xs text-muted-foreground">
                   {c.detail}
                 </span>
               </button>
             ))}
             {noteHits.length > 0 && (
-              <p className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Notes
               </p>
             )}
@@ -352,14 +352,14 @@ export function CommandPalette() {
                   <span className="truncate text-muted-foreground">
                     {n.snippet}
                   </span>
-                  <span className="flex-1 truncate text-right text-[11px] text-muted-foreground">
+                  <span className="flex-1 truncate text-right text-xs text-muted-foreground">
                     {n.contactName}
                   </span>
                 </button>
               );
             })}
             {actions.length > 0 && (
-              <p className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Actions
               </p>
             )}
@@ -378,7 +378,7 @@ export function CommandPalette() {
                   <Icon className="size-3.5 text-muted-foreground" />
                   {a.label}
                   {"key" in a ? (
-                    <span className="flex-1 text-right text-[10px] text-muted-foreground">
+                    <span className="flex-1 text-right text-[11px] text-muted-foreground">
                       g&thinsp;{a.key}
                     </span>
                   ) : null}
@@ -391,7 +391,7 @@ export function CommandPalette() {
               </p>
             ) : null}
           </div>
-          <div className="border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
+          <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
             ↑↓ navigate · ↵ open · ⌘K or / anywhere · g then a letter jumps
           </div>
         </DialogPrimitive.Content>

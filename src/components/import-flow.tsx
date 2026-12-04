@@ -115,14 +115,14 @@ export function ImportFlow() {
   };
 
   return (
-    <div className="max-w-3xl space-y-5 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-5">
       {!preview && (
         <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-border py-10 text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground">
           <FileUp className="size-6" />
           <span className="text-[13px]">
             Choose a CSV or vCard (.vcf) file
           </span>
-          <span className="text-[11px]">
+          <span className="text-xs">
             Google Contacts exports map automatically
           </span>
           <input
@@ -142,7 +142,7 @@ export function ImportFlow() {
               Map columns · {preview.totalRows} rows
             </h2>
             {preview.usedSavedTemplate && (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 using your saved mapping for this file shape
               </span>
             )}
@@ -296,7 +296,7 @@ export function StatsRow({ stats }: { stats: ImportStats }) {
   const cell = (label: string, n: number, cls = "") => (
     <div className="rounded-md border border-border px-3 py-1.5 text-center">
       <div className={`text-sm font-semibold ${cls}`}>{n}</div>
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
     </div>
   );
   return (

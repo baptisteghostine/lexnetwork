@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { eq } from "drizzle-orm";
+import { Plus, SearchX, Upload, Users } from "lucide-react";
 
 import { AiSearch } from "@/components/ai-search";
 import { SearchTrigger } from "@/components/command-palette";
@@ -25,6 +26,8 @@ import {
 import { now as currentTime } from "@/lib/time";
 import { listGroups, listTags } from "@/server/queries";
 import { runFilter } from "@/server/views";
+import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -198,43 +201,56 @@ export default async function ContactsPage({
 
   const ai = aiEnabled();
 
+  // Sort tabs and the archive switch. On a phone they get a row of their
+  // own under the header, so "New contact" is never pushed off the screen.
+  const sortLinks = (
+    <>
+      <span className="pr-1 text-xs text-muted-foreground">Sort</span>
+      {SORTS.map((s) => (
+        <Link
+          key={s.key}
+          href={`/contacts?sort=${s.key}${typeof params.f === "string" ? `&f=${params.f}` : ""}${activeView ? `&view=${activeView.id}` : ""}`}
+          aria-current={sortParam === s.key ? "true" : undefined}
+          className={`whitespace-nowrap rounded px-2 py-1 text-xs ${
+            sortParam === s.key
+              ? "bg-accent font-medium text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {s.label}
+        </Link>
+      ))}
+      <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+      <Link
+        href={archivedView ? "/contacts" : "/contacts?archived=1"}
+        className="whitespace-nowrap rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+      >
+        {archivedView ? "Back to active" : "Archived"}
+      </Link>
+    </>
+  );
+
   return (
     <div>
-      <header className="flex flex-wrap items-center justify-between gap-y-2 border-b border-border px-5 py-2.5">
-        <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold">
-            {activeView?.name ?? (archivedView ? "Archived" : "Contacts")}
-          </h1>
-          <span className="text-xs text-muted-foreground">{total}</span>
-        </div>
-        <div className="flex basis-full items-center gap-1 overflow-x-auto md:basis-auto">
-          {SORTS.map((s) => (
-            <Link
-              key={s.key}
-              href={`/contacts?sort=${s.key}${typeof params.f === "string" ? `&f=${params.f}` : ""}${activeView ? `&view=${activeView.id}` : ""}`}
-              className={`whitespace-nowrap rounded px-2 py-1 text-xs ${
-                sortParam === s.key
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {s.label}
-            </Link>
-          ))}
-          <Link
-            href={archivedView ? "/contacts" : "/contacts?archived=1"}
-            className="ml-2 whitespace-nowrap rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {archivedView ? "Active" : "Archived"}
-          </Link>
-          <span className="ml-3">
+      <PageHeader
+        title={activeView?.name ?? (archivedView ? "Archived" : "Contacts")}
+        meta={total.toLocaleString("en-GB")}
+        actions={
+          <>
+            <div className="hidden items-center gap-1 md:flex">{sortLinks}</div>
             <SearchTrigger variant="button" />
-          </span>
-          <Button asChild size="sm" className="ml-1.5">
-            <Link href="/contacts/new">New contact</Link>
-          </Button>
-        </div>
-      </header>
+            <Button asChild size="sm">
+              <Link href="/contacts/new">
+                <Plus />
+                New contact
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-border px-5 py-1.5 md:hidden">
+        {sortLinks}
+      </div>
 
       {ai && <AiSearch />}
 
@@ -250,15 +266,45 @@ export default async function ContactsPage({
       {rows.length === 0 ? (
         <>
           {pager}
-          <p className="px-5 py-10 text-center text-xs text-muted-foreground">
-            {total > 0
-              ? "Nothing on this page."
-              : filter.clauses.length > 0
-                ? "No contacts match this filter."
-                : archivedView
-                  ? "Nothing archived."
-                  : "No contacts yet — create one, or use Imports in the sidebar."}
-          </p>
+          <div className="px-5 py-8">
+            {total > 0 ? (
+              <EmptyState icon={SearchX} title="Nothing on this page">
+                There are fewer contacts than this page number. Go back to the first page.
+              </EmptyState>
+            ) : filter.clauses.length > 0 ? (
+              <EmptyState icon={SearchX} title="No contacts match this filter">
+                Loosen or remove a filter above to see more people.
+              </EmptyState>
+            ) : archivedView ? (
+              <EmptyState icon={Users} title="Nothing archived">
+                Archiving hides someone from your lists without deleting anything about them.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                icon={Users}
+                title="No contacts yet"
+                action={
+                  <>
+                    <Button asChild size="sm">
+                      <Link href="/imports">
+                        <Upload />
+                        Import contacts
+                      </Link>
+                    </Button>
+                    <Button asChild size="sm" variant="outline">
+                      <Link href="/contacts/new">
+                        <Plus />
+                        Add one by hand
+                      </Link>
+                    </Button>
+                  </>
+                }
+              >
+                Bring in the people you already know from a LinkedIn export, a Google or phone
+                contacts file, or a spreadsheet — or start with one person.
+              </EmptyState>
+            )}
+          </div>
         </>
       ) : (
         <>

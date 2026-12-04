@@ -2,6 +2,7 @@ import { TodaySuggestions } from "@/components/today-suggestions";
 import { requireAuth } from "@/lib/auth";
 import { now as currentTime } from "@/lib/time";
 import { openSuggestions } from "@/server/sync/suggestions";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -12,13 +13,11 @@ export default async function PeopleYouMetPage() {
   const { rows, total } = openSuggestions(now, 200);
   return (
     <div>
-      <header className="flex items-center gap-3 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">People you met</h1>
-        <span className="text-xs text-muted-foreground">
-          {total === 0 ? "nobody waiting" : `${total} not in Rolo yet`}
-        </span>
-      </header>
-      <div className="max-w-3xl space-y-3 px-5 py-4">
+      <PageHeader
+        title="People you met"
+        meta={total === 0 ? "nobody waiting" : `${total} not in Rolo yet`}
+      />
+      <div className="mx-auto w-full max-w-3xl space-y-3 px-5 py-5">
         <p className="text-[12px] text-muted-foreground">
           People on your calendar and in your email that Rolo doesn&apos;t know.
           Adding one brings the meetings and messages it already saw onto

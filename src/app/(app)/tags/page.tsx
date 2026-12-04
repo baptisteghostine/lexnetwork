@@ -1,6 +1,7 @@
 import { TagManager } from "@/components/tag-manager";
 import { requireAuth } from "@/lib/auth";
 import { listTags } from "@/server/queries";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -10,10 +11,11 @@ export default async function TagsPage() {
   const tags = listTags();
   return (
     <div>
-      <header className="flex items-center gap-3 border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">Tags</h1>
-        <span className="text-xs text-muted-foreground">{tags.length}</span>
-      </header>
+      <PageHeader
+        title="Tags"
+        meta={tags.length}
+        description="Short labels for filtering your contacts: investor, founder, close friend."
+      />
       <TagManager tags={tags} />
     </div>
   );

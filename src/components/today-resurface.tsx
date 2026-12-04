@@ -61,7 +61,7 @@ export function TodayResurface({
                   <Briefcase className="size-3 shrink-0 text-primary" aria-label="Recent job change" />
                 ) : null}
                 {role ? (
-                  <span className="min-w-0 text-[11px] text-muted-foreground md:truncate">{role}</span>
+                  <span className="min-w-0 text-xs text-muted-foreground md:truncate">{role}</span>
                 ) : null}
               </span>
               <span className="text-[12px] text-muted-foreground md:truncate">
@@ -75,7 +75,7 @@ export function TodayResurface({
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 onClick={() => run(() => reachedOutAction(p.contactId))}
               >
                 Reached out

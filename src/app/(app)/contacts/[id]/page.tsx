@@ -317,7 +317,7 @@ export default async function ContactPage({
             {/* Recent interactions (Dex): the last word before the timeline */}
             {recent.length > 0 && (
               <section className="space-y-1.5">
-                <h2 className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <h2 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Recent interactions
                 </h2>
                 <ol className="space-y-1">
@@ -335,7 +335,7 @@ export default async function ContactPage({
                             <span className="text-muted-foreground">Note</span>
                           )}
                         </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {changeAge(item.at, nowMs)}
                         </span>
                       </li>
@@ -369,7 +369,7 @@ export default async function ContactPage({
                           </span>
                         )}
                       </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                      <span className="shrink-0 text-xs text-muted-foreground">
                         {changeAge(item.at, nowMs)}
                       </span>
                     </li>
@@ -468,7 +468,7 @@ export default async function ContactPage({
                       {e.email}
                     </a>
                     {e.label ? (
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {e.label}
                       </span>
                     ) : null}
@@ -489,7 +489,7 @@ export default async function ContactPage({
                   <span key={p.id} className="flex items-baseline gap-2">
                     {p.phoneRaw}
                     {p.label ? (
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {p.label}
                       </span>
                     ) : null}
@@ -518,7 +518,7 @@ export default async function ContactPage({
             <>
               <Separator />
               <div className="space-y-1.5">
-                <h3 className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Work history
                 </h3>
                 {workHistory.map((w) => (
@@ -527,7 +527,7 @@ export default async function ContactPage({
                     {w.title ? (
                       <span className="text-muted-foreground"> · {w.title}</span>
                     ) : null}
-                    <span className="block text-[11px] text-muted-foreground">
+                    <span className="block text-xs text-muted-foreground">
                       {w.isCurrent
                         ? w.startDate
                           ? `${w.startDate} – now`
@@ -547,7 +547,7 @@ export default async function ContactPage({
             <>
               <Separator />
               <div className="space-y-1.5">
-                <h3 className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Education
                 </h3>
                 {education.map((e) => (
@@ -560,7 +560,7 @@ export default async function ContactPage({
                       </span>
                     ) : null}
                     {e.endYear ? (
-                      <span className="block text-[11px] text-muted-foreground">
+                      <span className="block text-xs text-muted-foreground">
                         {e.startYear ? `${e.startYear} – ` : ""}
                         {e.endYear}
                       </span>
@@ -634,7 +634,7 @@ function Stat({
 }) {
   return (
     <div className="bg-background px-3 py-2">
-      <dt className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </dt>
       <dd className="mt-0.5 text-[13px] font-medium">{children}</dd>

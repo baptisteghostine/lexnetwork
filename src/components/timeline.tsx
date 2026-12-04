@@ -82,7 +82,7 @@ function ByClaude() {
   return (
     <span
       title="Added by Claude through the connector. Undo it from Settings → Claude connector."
-      className="whitespace-nowrap rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary"
+      className="whitespace-nowrap rounded-full bg-primary/10 px-1.5 py-px text-[11px] font-medium text-primary"
     >
       Claude
     </span>
@@ -94,7 +94,7 @@ function When({ at }: { at: number }) {
   // Phones get "22 Aug"; the full date and time would wrap to five lines
   // in the row's last column.
   return (
-    <span className="whitespace-nowrap text-[11px] text-muted-foreground">
+    <span className="whitespace-nowrap text-xs text-muted-foreground">
       <span className="md:hidden">{fmt(at, { month: "short", day: "numeric" })}</span>
       <span className="hidden md:inline">
         {fmt(at, { dateStyle: "medium", timeStyle: "short" })}
@@ -154,7 +154,7 @@ export function Timeline({
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+            className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
               filter === f.key
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:text-foreground"
@@ -192,7 +192,7 @@ export function Timeline({
           <li key={`n${item.note.id}`}>
             {item.mentionedOnly ? (
               <div className="rounded-md border border-dashed border-border p-3">
-                <p className="mb-1 text-[11px] text-muted-foreground">
+                <p className="mb-1 text-xs text-muted-foreground">
                   Mentioned in a note · <When at={item.at} />
                 </p>
                 <NoteEditor
@@ -213,7 +213,7 @@ export function Timeline({
             ) : (
               <>
                 {byAgent.has(item.note.id) && (
-                  <p className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                     <ByClaude /> wrote this note
                   </p>
                 )}
@@ -268,7 +268,7 @@ export function Timeline({
             ) : null}
             {item.interaction.kind === "message" && bodyFromMeta(item.interaction.meta) && (
               <details className="order-last basis-full text-[12px]">
-                <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
+                <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                   {item.interaction.source === "whatsapp" ? "Messages" : "Full message"}
                 </summary>
                 <p className="mt-1 whitespace-pre-wrap rounded-md border border-border/60 bg-accent/20 px-2.5 py-1.5 leading-relaxed">
@@ -282,14 +282,14 @@ export function Timeline({
                   href={gmailThreadUrl(item.interaction.meta)!}
                   target="_blank"
                   rel="noreferrer"
-                  className="order-last whitespace-nowrap text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline md:order-none"
+                  className="order-last whitespace-nowrap text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline md:order-none"
                 >
                   Open in Gmail
                 </a>
               )}
             {isBounced(item.interaction.meta) && (
               <span
-                className="rounded border border-destructive/40 px-1 text-[10px] uppercase tracking-wide text-destructive"
+                className="rounded border border-destructive/40 px-1 text-[11px] uppercase tracking-wide text-destructive"
                 title="This email came back undelivered. It does not count as contact, and nobody is waiting on a reply to it."
               >
                 bounced

@@ -1,13 +1,6 @@
 import Link from "next/link";
 import { desc, eq, isNotNull } from "drizzle-orm";
-import {
-  Bell,
-  Calendar,
-  Handshake,
-  Mail,
-  MessageSquare,
-  StickyNote,
-} from "lucide-react";
+import { Bell, Calendar, Handshake, History, Mail, MessageSquare, StickyNote } from "lucide-react";
 
 import { ContactAvatar } from "@/components/contact-avatar";
 import { db } from "@/db/client";
@@ -15,6 +8,8 @@ import { contacts, interactions, notes } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { ownerTimezone } from "@/lib/settings";
 import { formatInZone } from "@/lib/time";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/empty-state";
 
 export const dynamic = "force-dynamic";
 
@@ -123,34 +118,34 @@ export default async function GlobalTimelinePage({
 
   return (
     <div>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2.5 md:flex-nowrap">
-        <h1 className="text-sm font-semibold">Timeline</h1>
-        <span className="hidden text-xs text-muted-foreground md:inline">
-          everything, most recent first
-        </span>
-        <span className="flex-1" />
-        <div className="flex basis-full gap-1 overflow-x-auto md:basis-auto">
-          {FILTERS.map((f) => (
-            <Link
-              key={f.key}
-              href={f.key === "all" ? "/timeline" : `/timeline?kind=${f.key}`}
-              className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                kindFilter === f.key
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f.label}
-            </Link>
-          ))}
-        </div>
-      </header>
-      <div className="max-w-3xl px-5 py-4">
+      <PageHeader
+        title="Timeline"
+        description="Every note and catch-up across everyone you know, newest first."
+        actions={
+          <div className="flex gap-1 overflow-x-auto">
+            {FILTERS.map((f) => (
+              <Link
+                key={f.key}
+                href={f.key === "all" ? "/timeline" : `/timeline?kind=${f.key}`}
+                aria-current={kindFilter === f.key ? "page" : undefined}
+                className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                  kindFilter === f.key
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {f.label}
+              </Link>
+            ))}
+          </div>
+        }
+      />
+      <div className="mx-auto w-full max-w-3xl px-5 py-5">
         {items.length === 0 ? (
-          <p className="py-10 text-center text-xs text-muted-foreground">
-            Nothing here yet — notes and interactions across your whole
-            network appear in one stream.
-          </p>
+          <EmptyState icon={History} title="Nothing on the timeline yet">
+            Every note you write and every catch-up — logged by you, or picked up from your
+            calendar and email — lands here, newest first, across everyone you know.
+          </EmptyState>
         ) : (
           <ol className="space-y-1">
             {items.map((item) => (
@@ -174,7 +169,7 @@ export default async function GlobalTimelinePage({
                   <span className="order-last line-clamp-2 basis-full text-[12px] text-muted-foreground md:order-none md:line-clamp-none md:min-w-0 md:flex-1 md:basis-auto md:truncate">
                     {item.text}
                   </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                  <span className="shrink-0 text-xs text-muted-foreground">
                     {formatInZone(tz, item.at, { month: "short", day: "numeric" })}
                   </span>
                 </Link>

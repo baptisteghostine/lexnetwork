@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { Trash2 } from "lucide-react";
+import { Tags, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   updateTagAction,
   type TagFormState,
 } from "@/server/tags";
+import { EmptyState } from "@/components/empty-state";
 
 const COLORS = [
   "#ef4444",
@@ -29,7 +30,7 @@ type TagRow = { id: number; name: string; color: string };
 
 export function TagManager({ tags }: { tags: TagRow[] }) {
   return (
-    <div className="max-w-md space-y-5 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-5">
       <NewTagForm />
       <ul className="space-y-1">
         {tags.map((t) => (
@@ -37,10 +38,10 @@ export function TagManager({ tags }: { tags: TagRow[] }) {
         ))}
       </ul>
       {tags.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No tags yet. Tags are flat, colored labels — use them for things like
-          “investor”, “met-at-conference”, “close-friend”.
-        </p>
+        <EmptyState icon={Tags} title="No tags yet">
+          Name one above — “investor”, “close friend”, “met at a conference”. Tag people from
+          the contacts list, then filter by tag to find them again.
+        </EmptyState>
       ) : null}
     </div>
   );

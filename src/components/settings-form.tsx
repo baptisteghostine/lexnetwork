@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useMemo, useState, useTransition } from "react";
+import { useActionState, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,7 +43,7 @@ function Row({
       <div className="min-w-0">
         <p className="text-[13px] font-medium">{label}</p>
         {description ? (
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             {description}
           </p>
         ) : null}
@@ -106,41 +106,58 @@ export function GeneralSettings({ initial }: { initial: AppSettings }) {
       return [];
     }
   }, []);
+  const [timezone, setTimezone] = useState(initial.timezone);
+  // Known only in the browser; empty on the server so both render alike.
+  const deviceZone = useSyncExternalStore(
+    () => () => {},
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "",
+    () => ""
+  );
   return (
     <form action={formAction}>
       <Card>
         <Row
           label="Timezone"
-          description="Drives “due today”, the digest send hour, and birthdays."
+          description="Where you are. It decides when a day starts — who is “due today”, birthdays, and when the morning email is sent."
         >
-          <Input
+          <select
             name="timezone"
-            defaultValue={initial.timezone}
-            list="rolo-timezones"
-            className="w-full sm:w-56"
+            value={timezone}
+            onChange={(e) => setTimezone(e.target.value)}
+            aria-label="Timezone"
+            className="h-8 w-full rounded-md border border-input bg-transparent px-2 text-[13px] shadow-xs sm:w-56"
             required
-          />
-          <datalist id="rolo-timezones">
+          >
+            {/* The saved zone first, in case this browser does not list it. */}
+            {timezones.includes(timezone) ? null : <option value={timezone}>{timezone}</option>}
             {timezones.map((tz) => (
-              <option key={tz} value={tz} />
+              <option key={tz} value={tz}>
+                {tz.replaceAll("_", " ")}
+              </option>
             ))}
-          </datalist>
+          </select>
+          {deviceZone && deviceZone !== timezone ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => setTimezone(deviceZone)}>
+              Use this device&apos;s: {deviceZone.replaceAll("_", " ")}
+            </Button>
+          ) : null}
         </Row>
         <Row
-          label="Default phone region"
-          description="2-letter country code used to parse national-format numbers; empty accepts only +international."
+          label="Your country, for phone numbers"
+          description="A 2-letter country code — GB, US, FR. A number typed without its +country prefix is read as being from here. Leave empty to accept only full international numbers."
         >
           <Input
             name="phoneDefaultRegion"
             defaultValue={initial.phoneDefaultRegion ?? ""}
-            placeholder="CH"
+            placeholder="GB"
+            aria-label="Country code for phone numbers"
             maxLength={2}
             className="w-16 uppercase"
           />
         </Row>
         <Row
-          label="App URL"
-          description="Used for links in emails — your reverse-proxy address in production."
+          label="Rolo's address"
+          description="The address you open Rolo at. Links in the emails Rolo sends you point here."
         >
           <Input
             name="appUrl"
@@ -165,8 +182,8 @@ export function KeepInTouchSettings({ initial }: { initial: AppSettings }) {
     <form action={formAction}>
       <Card>
         <Row
-          label="Snooze-all horizon"
-          description="“Snooze all” spreads due contacts over at most this many days."
+          label="Catching up after a busy stretch"
+          description="“Spread over coming days” on Today moves everyone who is due on to the coming weekdays, over at most this many days."
         >
           <Input
             name="snoozeAllHorizonDays"
@@ -345,7 +362,7 @@ export function NotificationSettings({ initial }: { initial: AppSettings }) {
           <div className="space-y-3 px-4 py-3">
             <div>
               <p className="text-[13px] font-medium">SMTP</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 The account both emails send through. For Gmail:
                 smtp.gmail.com, port 587, your address, and an app password.
               </p>
@@ -391,7 +408,7 @@ export function NotificationSettings({ initial }: { initial: AppSettings }) {
                 aria-label="To address"
               />
             </div>
-            <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <input
                 type="checkbox"
                 name="smtpSecure"

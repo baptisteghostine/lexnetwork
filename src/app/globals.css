@@ -32,6 +32,8 @@
   --overdue: oklch(0.577 0.245 27.325);
   --success: oklch(0.627 0.194 149.214);
   --warning: oklch(0.681 0.162 75.834);
+  /* The navigation sits on a faint tint so the page reads as the surface. */
+  --sidebar: oklch(0.982 0.003 285);
   --radius: 0.5rem;
 }
 
@@ -58,6 +60,7 @@
   --overdue: oklch(0.704 0.191 22.216);
   --success: oklch(0.723 0.192 149.579);
   --warning: oklch(0.795 0.184 86.047);
+  --sidebar: oklch(0.132 0.005 285.823);
 }
 
 @theme inline {
@@ -83,6 +86,7 @@
   --color-overdue: var(--overdue);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-sidebar: var(--sidebar);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

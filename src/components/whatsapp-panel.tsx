@@ -66,11 +66,11 @@ function LinkForm({ contactId, suggestedNumber }: { contactId: number; suggested
         Link this person&apos;s one-to-one chat. Rolo then deals with this chat only — nothing else in your WhatsApp.
       </p>
       <div className="space-y-1">
-        <Label htmlFor="wa-number" className="text-[11px]">Their WhatsApp number</Label>
+        <Label htmlFor="wa-number" className="text-xs">Their WhatsApp number</Label>
         <Input id="wa-number" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+44 7911 123456" inputMode="tel" required />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="wa-saved-name" className="text-[11px]">Name they are saved under in WhatsApp</Label>
+        <Label htmlFor="wa-saved-name" className="text-xs">Name they are saved under in WhatsApp</Label>
         <Input id="wa-saved-name" value={savedName} onChange={(e) => setSavedName(e.target.value)} placeholder="e.g. John" maxLength={80} required />
       </div>
       <Button type="submit" size="sm" disabled={pending}>
@@ -120,7 +120,7 @@ function ExportUpload({ contactId, savedName, timezone }: { contactId: number; s
           inside it). Times are read as {timezone}
           {timezone === "UTC" ? " — if your phone is on UK time, set Europe/London in Settings → General first" : ""}.
         </p>
-        <input ref={input} type="file" accept=".zip,.txt,text/plain,application/zip" aria-label="WhatsApp export file" className="block w-full text-[11px]" />
+        <input ref={input} type="file" accept=".zip,.txt,text/plain,application/zip" aria-label="WhatsApp export file" className="block w-full text-xs" />
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => upload()}>
           {busy ? "Importing…" : "Import export"}
         </Button>
@@ -263,7 +263,7 @@ export function WhatsAppPanel({
               }}
             >
               <div className="space-y-1">
-                <Label htmlFor="wa-history-from" className="text-[11px]">Import history from</Label>
+                <Label htmlFor="wa-history-from" className="text-xs">Import history from</Label>
                 <Input id="wa-history-from" type="date" value={historyFrom} onChange={(e) => setHistoryFrom(e.target.value)} className="h-8 w-40" />
               </div>
               <Button type="submit" size="sm" variant="outline" disabled={pending || historyFrom === link.historyFrom}>
@@ -282,7 +282,7 @@ export function WhatsAppPanel({
             <div className="mt-2 space-y-1.5">
               {link.summaryMd ? (
                 <>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Covers everything up to {link.summaryCovers} · updated {link.summaryUpdated}
                   </p>
                   <div className="rounded-md border border-border/60 bg-accent/20 px-2.5 py-2">
@@ -296,7 +296,7 @@ export function WhatsAppPanel({
                 </p>
               )}
               {link.unsummarised > 0 ? (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {link.unsummarised} message{link.unsummarised === 1 ? "" : "s"} not yet in the summary
                   {link.scheduledForClearing > 0 ? ` · ${link.scheduledForClearing} summarised and due to be cleared` : ""}.
                 </p>

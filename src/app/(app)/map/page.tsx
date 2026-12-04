@@ -9,6 +9,7 @@ import { countryCentroidsLonLat } from "@/lib/geo/world";
 import { getSetting } from "@/lib/settings";
 import { readMapData } from "@/server/map";
 import { DISPLAY_LOCALE } from "@/lib/time";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -46,14 +47,17 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
     // side-by-side panes at full height (SPEC §12 responsive note).
     <div className="flex min-h-screen flex-col md:h-[calc(100vh-0px)] md:min-h-0 md:flex-row">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-baseline justify-between border-b border-border px-5 py-2.5">
-          <h1 className="text-sm font-semibold">Map</h1>
-          <p className="text-xs text-muted-foreground">
-            {data.totalPlaced.toLocaleString(DISPLAY_LOCALE)} contacts placed in{" "}
-            {ranked.length} countries
-            {data.noLocation > 0 ? ` · ${data.noLocation} without a location` : ""}
-          </p>
-        </header>
+        <PageHeader
+          className="shrink-0"
+          title="Map"
+          meta={
+            <>
+              {data.totalPlaced.toLocaleString(DISPLAY_LOCALE)} contacts placed in{" "}
+              {ranked.length} countries
+              {data.noLocation > 0 ? ` · ${data.noLocation} without a location` : ""}
+            </>
+          }
+        />
         {mapboxToken ? (
           // Full-bleed globe: the map is the page, helpers float on it.
           // Phone gives it a fixed slice of the viewport so the list
@@ -67,7 +71,7 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
             />
             <div className="pointer-events-none absolute bottom-6 left-3 z-10 max-w-[60%] space-y-1.5">
               {data.unrecognized.length > 0 && (
-                <ul className="flex flex-wrap gap-1.5 text-[11px]">
+                <ul className="flex flex-wrap gap-1.5 text-xs">
                   {data.unrecognized.map((u) => (
                     <li
                       key={u.location}
@@ -80,7 +84,7 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
                 </ul>
               )}
               {data.cities.length > 0 ? (
-                <p className="text-[10px] text-muted-foreground/80 [text-shadow:0_0_4px_var(--background)]">
+                <p className="text-[11px] text-muted-foreground/80 [text-shadow:0_0_4px_var(--background)]">
                   City placement data © OpenStreetMap contributors
                 </p>
               ) : null}
@@ -96,13 +100,13 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
                 selectedCityKey={selectedCity}
               />
               {data.cities.length > 0 ? (
-                <p className="mt-1 text-right text-[10px] text-muted-foreground/70">
+                <p className="mt-1 text-right text-[11px] text-muted-foreground/70">
                   City placement data © OpenStreetMap contributors
                 </p>
               ) : null}
               {!data.geocodeOn && data.totalPlaced > 0 ? (
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  Want city-level pins like Dex? Turn on{" "}
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Want a pin for each city rather than each country? Turn on{" "}
                   <span className="font-medium">
                     Settings → Integrations → Place cities with OpenStreetMap
                   </span>{" "}
@@ -116,7 +120,7 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Locations the map couldn&rsquo;t place
                 </h2>
-                <p className="mt-1 text-[11px] text-muted-foreground">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Editing these contacts&rsquo; locations to a &ldquo;City,
                   Country&rdquo; form will put them on the map.
                 </p>
@@ -165,7 +169,7 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
                       <span className="block truncate text-[12.5px] font-medium">
                         {c.displayName}
                       </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
+                      <span className="block truncate text-xs text-muted-foreground">
                         {[c.title, c.company].filter(Boolean).join(" · ") ||
                           c.location}
                       </span>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { Trash2 } from "lucide-react";
+import { FolderTree, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import {
   deleteGroupAction,
   updateGroupAction,
 } from "@/server/groups";
+import { EmptyState } from "@/components/empty-state";
 
 export type GroupRow = {
   id: number;
@@ -42,7 +43,7 @@ export function flattenGroups(
 export function GroupManager({ groups }: { groups: GroupRow[] }) {
   const flat = flattenGroups(groups);
   return (
-    <div className="max-w-md space-y-5 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-5">
       <NewGroupForm groups={flat} />
       <ul className="space-y-0.5">
         {flat.map(({ group, depth }) => (
@@ -50,10 +51,10 @@ export function GroupManager({ groups }: { groups: GroupRow[] }) {
         ))}
       </ul>
       {groups.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No groups yet. Groups are hierarchical collections with an emoji —
-          “🗽 NYC” with “🍕 NYC Founders” inside it.
-        </p>
+        <EmptyState icon={FolderTree} title="No groups yet">
+          Name one above — “🗽 New York”, “Book club”, “2024 cohort”. Put a group inside another
+          to nest them, then add people from the contacts list or a contact&apos;s page.
+        </EmptyState>
       ) : null}
     </div>
   );

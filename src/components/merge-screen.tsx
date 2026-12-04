@@ -47,7 +47,7 @@ function unionCount(a: string[], b: string[]): number {
 function SideHeader({ side, role }: { side: MergeSideView; role: string }) {
   return (
     <div>
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {role}
       </p>
       <Link
@@ -56,7 +56,7 @@ function SideHeader({ side, role }: { side: MergeSideView; role: string }) {
       >
         {side.displayName}
       </Link>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {side.interactionCount} interactions · {side.noteCount} notes
       </p>
     </div>
@@ -106,7 +106,7 @@ export function MergeScreen({ preview }: { preview: MergePreview }) {
   }
 
   return (
-    <div className="max-w-3xl space-y-5 px-5 py-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-5">
       <div className="flex items-end justify-between gap-3">
         <div className="grid flex-1 grid-cols-2 gap-3">
           <SideHeader side={winner} role="Kept" />
@@ -164,7 +164,7 @@ export function MergeScreen({ preview }: { preview: MergePreview }) {
                           {value ?? "—"}
                         </span>
                         {provKey && view.provenance[provKey] && (
-                          <span className="block text-[10px] text-muted-foreground">
+                          <span className="block text-[11px] text-muted-foreground">
                             via {view.provenance[provKey]}
                           </span>
                         )}

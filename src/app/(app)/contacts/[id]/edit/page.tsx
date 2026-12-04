@@ -9,6 +9,7 @@ import {
   listGroups,
   listTags,
 } from "@/server/queries";
+import { PageHeader } from "@/components/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +28,7 @@ export default async function EditContactPage({
   const { contact, emails, phones, socials, tagIds } = detail;
   return (
     <div>
-      <header className="border-b border-border px-5 py-2.5">
-        <h1 className="text-sm font-semibold">Edit — {contact.displayName}</h1>
-      </header>
+      <PageHeader title={<>Edit — {contact.displayName}</>} />
       <ContactForm
         action={updateContactAction.bind(null, contactId)}
         initial={{

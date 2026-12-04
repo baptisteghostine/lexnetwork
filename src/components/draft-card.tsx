@@ -53,12 +53,12 @@ export function DraftCard({ draft, bcc, guess = null }: { draft: DraftCardData; 
           <Link href={`/contacts/${draft.contactId}`} className="underline-offset-2 hover:underline">
             {draft.contactName}
           </Link>
-          <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
             {DRAFT_KIND_LABEL[draft.kind]}
             {draft.campaignName ? ` · ${draft.campaignName}` : ""} · {draft.writtenBy === "agent" ? "written by Claude" : "written by you"} {draft.written}
           </span>
         </p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {draft.toEmail ? (
             <>To: <span className="font-mono">{draft.toEmail}</span></>
           ) : (
@@ -69,7 +69,7 @@ export function DraftCard({ draft, bcc, guess = null }: { draft: DraftCardData; 
         </p>
       </div>
       {!draft.toEmail && guess ? (
-        <p className="text-[11px]">
+        <p className="text-xs">
           <EmailGuess contactId={draft.contactId} guess={guess} />
         </p>
       ) : null}
@@ -138,9 +138,9 @@ export function DraftCard({ draft, bcc, guess = null }: { draft: DraftCardData; 
         )}
       </div>
       {draft.toEmail && !web && !mailto ? (
-        <p className="text-[11px] text-muted-foreground">This email is too long for a link. Use Copy and paste it into Outlook.</p>
+        <p className="text-xs text-muted-foreground">This email is too long for a link. Use Copy and paste it into Outlook.</p>
       ) : draft.toEmail && !mailto ? (
-        <p className="text-[11px] text-muted-foreground">Too long for the desktop mail app&apos;s link; Outlook on the web and Copy both work.</p>
+        <p className="text-xs text-muted-foreground">Too long for the desktop mail app&apos;s link; Outlook on the web and Copy both work.</p>
       ) : null}
       {result ? (
         <p role={result.ok ? "status" : "alert"} className={`text-xs ${result.ok ? "text-muted-foreground" : "text-destructive"}`}>
