@@ -17,6 +17,7 @@ import { recomputeContact } from "@/lib/cadence/recompute";
 import { deriveDisplayName, normalizeEmail } from "@/lib/contacts/normalize";
 import {
   extractArchiveFiles,
+  inferOwnerFromMessages,
   normalizeLinkedInUrl,
   parseConnections,
   parseMessages,
@@ -24,6 +25,7 @@ import {
   type LinkedInConnection,
   type LinkedInMessage,
 } from "@/lib/imports/linkedin";
+import { parseCsv } from "@/lib/imports/csv";
 import { PROFILE_SOURCE, sameEmployer } from "@/lib/linkedin/profile-sections";
 import {
   isBaselineRun,
@@ -451,9 +453,11 @@ export function executeLinkedInImport(opts: {
     };
   }
 
-  const ownerName = files.profile
-    ? parseProfileOwnerName(files.profile)
-    : null;
+  // Profile.csv names the owner; an export without it (connections and
+  // messages only) is read for the one person in every conversation.
+  const ownerName =
+    (files.profile ? parseProfileOwnerName(files.profile) : null) ??
+    (files.messages ? inferOwnerFromMessages(parseCsv(files.messages.replace(/^\ufeff/, ""))) : null);
   const connections = parseConnections(files.connections);
   const messages = files.messages
     ? parseMessages(files.messages, ownerName)
@@ -523,6 +527,9 @@ export function executeLinkedInRows(opts: {
 
   const byUrl = linkedinUrlMap();
   const byName = nameMap();
+  // Who already has a LinkedIn profile: a connection with a different
+  // profile is a different person, however alike the names.
+  const profiled = new Set(byUrl.values());
   const touched = new Set<number>();
 
   for (const row of connections) {
@@ -548,7 +555,13 @@ export function executeLinkedInRows(opts: {
             .toLowerCase()
             .replace(/\s+/g, " ");
           const unique = byName.get(key);
-          if (unique !== undefined && unique !== null) contactId = unique;
+          // The only contact with this name — but if they already carry a
+          // LinkedIn profile and this row brings another, they are two
+          // people who share a name. Folding the newcomer into the
+          // namesake gave one contact two profiles, and every later
+          // import then rewrote their job back and forth.
+          const namesake = unique !== undefined && unique !== null && row.profileUrl && profiled.has(unique);
+          if (unique !== undefined && unique !== null && !namesake) contactId = unique;
         }
 
         const snapshot = contactId !== null ? loadSnapshot(contactId) : null;
@@ -674,7 +687,10 @@ export function executeLinkedInRows(opts: {
         const cid = contactId as number;
         if (row.profileUrlRaw) {
           ensureSocialUrl(cid, row.profileUrlRaw, now);
-          if (row.profileUrl) byUrl.set(row.profileUrl, cid);
+          if (row.profileUrl) {
+            byUrl.set(row.profileUrl, cid);
+            profiled.add(cid);
+          }
         }
         upsertWorkHistory(cid, row, now, snapshot?.values.company ?? null);
       });

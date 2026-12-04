@@ -257,11 +257,49 @@ export function parseLinkedInDate(s: string): number | null {
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
 }
 
+/**
+ * Whose export this is, read from the messages themselves: the one name
+ * that takes part in (nearly) every conversation. Needed because the
+ * owner's name otherwise comes from Profile.csv, and an export that asks
+ * only for connections and messages — what Rolo's own instructions say
+ * to tick — does not contain that file. Without a name every message
+ * was taken as received, and threads the owner wrote last were dropped.
+ * Null when it cannot be told (one conversation has two candidates).
+ */
+export function inferOwnerFromMessages(table: { headers: string[]; rows: string[][] }): string | null {
+  const iConvo = col(table.headers, "conversation id");
+  const iFrom = col(table.headers, "from");
+  const iTo = col(table.headers, "to");
+  if (iConvo < 0 || iFrom < 0) return null;
+  const conversations = new Map<string, Set<string>>();
+  const spelling = new Map<string, string>();
+  for (const row of table.rows) {
+    const id = (row[iConvo] ?? "").trim();
+    if (!id) continue;
+    const people = conversations.get(id) ?? new Set<string>();
+    conversations.set(id, people);
+    const names = [(row[iFrom] ?? "").trim(), ...(iTo >= 0 ? (row[iTo] ?? "").split(",").map((n) => n.trim()) : [])];
+    for (const name of names) {
+      if (!name) continue;
+      people.add(name.toLowerCase());
+      if (!spelling.has(name.toLowerCase())) spelling.set(name.toLowerCase(), name);
+    }
+  }
+  if (conversations.size < 2) return null;
+  const counts = new Map<string, number>();
+  for (const people of conversations.values()) for (const p of people) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const [top, second] = ranked;
+  // In almost all of them, and clearly more than anyone else.
+  if (!top || top[1] < conversations.size * 0.8 || (second && second[1] === top[1])) return null;
+  return spelling.get(top[0]) ?? null;
+}
+
 export function parseMessages(
   text: string,
   ownerName: string | null
 ): LinkedInMessage[] {
-  const table = parseCsv(text.replace(/^﻿/, ""));
+  const table = parseCsv(text.replace(/^\ufeff/, ""));
   const iConvo = col(table.headers, "conversation id");
   const iFrom = col(table.headers, "from");
   const iSenderUrl = col(table.headers, "sender profile url");
@@ -271,7 +309,7 @@ export function parseMessages(
   const iContent = col(table.headers, "content");
   if (iConvo < 0 || iFrom < 0 || iDate < 0) return [];
 
-  const owner = ownerName?.trim().toLowerCase() ?? null;
+  const owner = (ownerName ?? inferOwnerFromMessages(table))?.trim().toLowerCase() ?? null;
   const out: LinkedInMessage[] = [];
   for (const row of table.rows) {
     const get = (i: number) => (i >= 0 ? (row[i] ?? "").trim() : "");

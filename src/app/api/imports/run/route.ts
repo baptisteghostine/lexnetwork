@@ -7,6 +7,7 @@ import { z } from "zod";
 import { DATA_DIR } from "@/db/client";
 import { isAuthenticated } from "@/lib/auth";
 import { parseCsv } from "@/lib/imports/csv";
+import { decodeText } from "@/lib/imports/decode";
 import {
   applyMapping,
   MAPPING_TARGETS,
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
   const metaPath = path.join(TMP_DIR, `${token}.meta.json`);
   if (!fs.existsSync(filePath) || !fs.existsSync(metaPath)) {
     return NextResponse.json(
-      { error: "upload expired — start over" },
+      { error: "That upload is no longer here (uploads are kept for a day). Choose the file again." },
       { status: 410 }
     );
   }
@@ -58,9 +59,10 @@ export async function POST(req: NextRequest) {
     fileName: string;
     sha: string;
   };
-  const text = fs.readFileSync(filePath, "utf8");
+  const text = decodeText(fs.readFileSync(filePath)).text;
 
   let rows;
+  let headerless = false;
   if (kind === "vcard") {
     rows = parseVcards(text);
   } else {
@@ -68,12 +70,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "mapping required" }, { status: 400 });
     }
     const table = parseCsv(text);
+    headerless = table.headerless;
     // Slashed birthday dates follow the owner's region: a non-US phone
     // region reads 07/03 as 7 March (day-first), matching how the owner's
     // exports are actually written.
     const region = getSetting<string>("phone_default_region");
+    // No region chosen: day-first, as nearly everywhere writes it, unless
+    // the owner's clock is in the United States.
+    const timezone = getSetting<string>("timezone") ?? "";
+    const usClock = /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit|Boise|Indiana|Kentucky)|Pacific\/Honolulu|US\/)/.test(timezone);
     rows = applyMapping(table.headers, table.rows, mapping as Mapping, {
-      dmyDates: !!region && region !== "US",
+      dmyDates: region ? region !== "US" : !usClock,
     });
   }
 
@@ -93,7 +100,8 @@ export async function POST(req: NextRequest) {
 
   if (!dryRun) {
     // Remember the mapping for this header shape; clean up the upload.
-    if (mapping && signature) {
+    // (A file without column titles has no shape to remember it by.)
+    if (mapping && signature && !headerless) {
       setSetting(`import.mapping.${signature}`, mapping);
     }
     fs.rmSync(filePath, { force: true });

@@ -3,6 +3,8 @@
 // Pure — identity lookup and application live in src/server/imports.ts.
 
 import { normalizeEmail, safeWebUrl } from "@/lib/contacts/normalize";
+import { nicknamesMatch } from "@/lib/dedupe/nicknames";
+import { jaroWinkler } from "@/lib/search/jaro";
 import type {
   FieldConflict,
   FieldWrite,
@@ -72,6 +74,67 @@ function incomingScalars(row: ImportRow): Record<ScalarField, string | null> {
     bio: row.bio?.trim() || null,
     birthday: row.birthday ? birthdayString(row.birthday) : null,
   };
+}
+
+type PersonName = { firstName: string | null; lastName: string | null };
+
+function nameTokens(value: string | null): string[] {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\s-]/gu, " ")
+    .split(/[\s-]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Could these two names belong to one person? Asked when an incoming row
+ * found an existing contact only through an address or a number — things
+ * people share: a switchboard, a family landline, an info@ mailbox.
+ * Without the question, "Bob, 020 7946 0000" matched "Alice, 020 7946
+ * 0000" and Alice was renamed Bob.
+ *
+ * A side with no name at all is compatible with anything. Otherwise the
+ * first names decide: equal, a known short form (Kate/Katherine), one cut
+ * short (Ben/Benjamin) or an initial are one name.
+ *
+ * A shared address (the default) is strong evidence, so two more cases
+ * count as one person: a different spelling (Nadia/Nadya, Jon/John), and
+ * the same initial with the same family name (Piotr/Peter Nowak).
+ *
+ * A shared number (`strict`) says less — a household or an office has
+ * one — so only the first-name rules above apply and the family names
+ * must agree too when both have one: two Johns behind one switchboard are
+ * two people; "Ana Silva" and "Ana Silva-Costa" are one.
+ *
+ * When this answers "two people" for what was in fact one, the cost is a
+ * pair on the duplicates page; the other mistake renamed someone, silently.
+ */
+export function couldBeSamePerson(a: PersonName, b: PersonName, strict = false): boolean {
+  const [fa] = nameTokens(a.firstName);
+  const [fb] = nameTokens(b.firstName);
+  const la = nameTokens(a.lastName);
+  const lb = nameTokens(b.lastName);
+  // One part in common is enough ("Silva" / "Silva-Costa"), as is an initial ("Patel" / "P").
+  const alike = (x: string, y: string) => x === y || (x.length === 1 && y.startsWith(x)) || (y.length === 1 && x.startsWith(y));
+  const familyNamesAgree = la.some((x) => lb.some((y) => alike(x, y)));
+  const bothHaveFamilyNames = la.length > 0 && lb.length > 0;
+
+  if (fa && fb) {
+    // "A." for Ana, and a name cut short: Ben for Benjamin, Alex for Alexander.
+    const short = (x: string, y: string) => (x.length === 1 || x.length >= 3) && y.startsWith(x);
+    const sameName = fa === fb || short(fa, fb) || short(fb, fa) || nicknamesMatch(fa, fb);
+    if (strict) {
+      if (!sameName) return false;
+    } else if (!sameName) {
+      const respelled = jaroWinkler(fa, fb) >= 0.9;
+      const sameInitialAndFamily = fa[0] === fb[0] && bothHaveFamilyNames && familyNamesAgree;
+      if (!respelled && !sameInitialAndFamily) return false;
+    }
+  }
+  if (strict && bothHaveFamilyNames && !familyNamesAgree) return false;
+  return true;
 }
 
 export function planRow(

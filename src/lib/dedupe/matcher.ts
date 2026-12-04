@@ -3,6 +3,7 @@
 // the DB, which is what makes the threshold battery unit-testable.
 
 import { nicknameEquivalents, nicknamesMatch } from "@/lib/dedupe/nicknames";
+import { couldBeSamePerson } from "@/lib/imports/planner";
 import { jaroWinkler } from "@/lib/search/jaro";
 import { normalizeForSearch } from "@/lib/search/rank";
 
@@ -59,8 +60,12 @@ export function nameKeyOf(c: {
   lastName: string | null;
   displayName: string;
 }): NameKey | null {
-  const raw =
-    [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || c.displayName;
+  // A contact with no name is shown by its address or number, or as
+  // "Unnamed". That label is not a name: comparing two of them paired
+  // "info@a.example" with "info@b.example" (and every "Unnamed" with every
+  // other) as the same person.
+  const raw = [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+  if (!raw) return null;
   const tokens = normalizeForSearch(raw)
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
@@ -122,12 +127,17 @@ export function scorePair(
   const reasons: string[] = [];
   let score = 0;
 
-  if (intersects(a.emailsNormalized, new Set(b.emailsNormalized))) {
+  // A shared address or number is the strongest sign of a duplicate —
+  // unless both have names that cannot be one person's. Then they are
+  // two people behind one mailbox or one switchboard, which is what an
+  // import now keeps apart; offering them here (as an "exact match",
+  // one click from a bulk merge) would fold them together again.
+  if (intersects(a.emailsNormalized, new Set(b.emailsNormalized)) && couldBeSamePerson(a, b)) {
     reasons.push("email_match");
     score = Math.max(score, 1.0);
   }
   const phonesB = new Set(b.phonesE164.filter(Boolean));
-  if (intersects(a.phonesE164.filter(Boolean), phonesB)) {
+  if (intersects(a.phonesE164.filter(Boolean), phonesB) && couldBeSamePerson(a, b, true)) {
     reasons.push("phone_match");
     score = Math.max(score, 0.95);
   }

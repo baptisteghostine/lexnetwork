@@ -2,11 +2,87 @@
 // ~50 lines, and we need exact control over BOM, CRLF, quoted fields,
 // escaped quotes, and duplicate headers (tests in tests/lib/imports).
 
-export type CsvTable = { headers: string[]; rows: string[][] };
+export type CsvTable = {
+  headers: string[];
+  rows: string[][];
+  /** The separator the file was read with. */
+  delimiter: string;
+  /** The file had no header row: `headers` are "Column 1", "Column 2", … and the first line is a person. */
+  headerless: boolean;
+};
+
+const DELIMITERS = [",", ";", "\t", "|"] as const;
+
+/**
+ * Which character separates the cells. A comma is only the default:
+ * Excel in most of Europe writes semicolons, "Text (tab delimited)" and
+ * copy-paste write tabs. Counted outside quotes over the first lines; the
+ * one that splits every line into the same number of cells (more than
+ * one) wins, and a comma wins a tie.
+ */
+export function detectDelimiter(text: string): string {
+  const lines: string[] = [];
+  let line = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length && lines.length < 10; i++) {
+    const ch = text[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    if (!inQuotes && (ch === "\n" || ch === "\r")) {
+      if (line.trim() !== "") lines.push(line);
+      line = "";
+      continue;
+    }
+    line += ch;
+  }
+  if (line.trim() !== "" && lines.length < 10) lines.push(line);
+  if (lines.length === 0) return ",";
+
+  let best = ",";
+  let bestScore = 0;
+  for (const d of DELIMITERS) {
+    const counts = lines.map((l) => {
+      let n = 0;
+      let quoted = false;
+      for (const ch of l) {
+        if (ch === '"') quoted = !quoted;
+        else if (ch === d && !quoted) n++;
+      }
+      return n;
+    });
+    if (counts[0] === 0) continue;
+    const consistent = counts.filter((c) => c === counts[0]).length;
+    // Lines that agree with the header, weighted by how many cells it makes.
+    const score = consistent * 1000 + counts[0];
+    if (score > bestScore) {
+      best = d;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** A cell that can only be a person's data, never a column title. */
+function looksLikeData(cell: string): boolean {
+  const v = cell.trim();
+  return (
+    /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ||
+    /^https?:\/\//i.test(v) ||
+    (/^\+?[\d\s().-]{7,}$/.test(v) && v.replace(/\D/g, "").length >= 7)
+  );
+}
 
 export function parseCsv(input: string): CsvTable {
   // Strip UTF-8 BOM.
-  const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  let text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  // Excel's own hint, written as the first line of some exports.
+  let delimiter: string;
+  const hint = /^sep=(.)\r?\n/i.exec(text);
+  if (hint) {
+    delimiter = hint[1];
+    text = text.slice(hint[0].length);
+  } else {
+    delimiter = detectDelimiter(text);
+  }
   // Normalize line endings inside the state machine (CRLF handled inline).
   const records: string[][] = [];
   let field = "";
@@ -49,7 +125,7 @@ export function parseCsv(input: string): CsvTable {
       i++;
       continue;
     }
-    if (ch === ",") {
+    if (ch === delimiter) {
       endField();
       i++;
       continue;
@@ -73,16 +149,22 @@ export function parseCsv(input: string): CsvTable {
 
   // Drop fully-empty records (blank lines).
   const nonEmpty = records.filter((r) => r.some((c) => c.trim() !== ""));
-  if (nonEmpty.length === 0) return { headers: [], rows: [] };
+  if (nonEmpty.length === 0) return { headers: [], rows: [], delimiter, headerless: false };
 
-  const headers = dedupeHeaders(nonEmpty[0].map((h) => h.trim()));
-  const rows = nonEmpty.slice(1).map((r) => {
+  // A first line holding an address, a number or a link is a person, not
+  // column titles: the file has no header row. Without this the first
+  // person became the headers and was lost.
+  const headerless = nonEmpty[0].some(looksLikeData);
+  const headers = headerless
+    ? nonEmpty[0].map((_, i) => `Column ${i + 1}`)
+    : dedupeHeaders(nonEmpty[0].map((h) => h.trim()));
+  const rows = nonEmpty.slice(headerless ? 0 : 1).map((r) => {
     // Pad/truncate to header width so downstream indexing is safe.
     const out = r.slice(0, headers.length);
     while (out.length < headers.length) out.push("");
     return out;
   });
-  return { headers, rows };
+  return { headers, rows, delimiter, headerless };
 }
 
 /** "Email", "Email" → "Email", "Email (2)" so mapping stays addressable. */

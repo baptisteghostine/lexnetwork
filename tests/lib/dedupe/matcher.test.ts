@@ -239,3 +239,33 @@ describe("candidatePairs — prefix blocking", () => {
     expect(pairs.map((p) => `${p.aId}:${p.bId}`)).toContain("9101:9102");
   });
 });
+
+// Pre-launch audit, I11.
+describe("what is not a duplicate", () => {
+  it("two contacts with no name are not compared by the label they are shown under", () => {
+    const a = contact({ displayName: "info@alpha.example", emailsNormalized: ["info@alpha.example"] });
+    const b = contact({ displayName: "info@beta.example", emailsNormalized: ["info@beta.example"] });
+    const c = contact({ displayName: "Unnamed" });
+    const d = contact({ displayName: "Unnamed" });
+    // Before: "info … example" against "info … example" scored as the same name.
+    expect(candidatePairs([a, b, c, d])).toEqual([]);
+    // The same address is still a duplicate, named or not.
+    const twin = contact({ displayName: "info@alpha.example", emailsNormalized: ["info@alpha.example"] });
+    expect(candidatePairs([a, twin]).map((p) => p.reasons)).toEqual([["email_match"]]);
+  });
+
+  it("two people behind one switchboard or one mailbox are not offered as an exact match", () => {
+    const alice = named("Alice", "Martin", { phonesE164: ["+442079460000"] });
+    const bob = named("Bob", "Keller", { phonesE164: ["+442079460000"] });
+    const carla = named("Carla", "Reyes", { emailsNormalized: ["office@firm.example"] });
+    const dmitri = named("Dmitri", "Orlov", { emailsNormalized: ["office@firm.example"] });
+    const johnS = named("John", "Smith", { phonesE164: ["+442079460000"] });
+    const johnD = named("John", "Doe", { phonesE164: ["+442079460000"] });
+    expect(candidatePairs([alice, bob, carla, dmitri, johnS, johnD])).toEqual([]);
+    // One person entered twice still is.
+    const ally = named("Alice", "Martin-Jones", { phonesE164: ["+442079460000"] });
+    expect(scorePair(alice, ally)).toMatchObject({ score: 0.95, reasons: expect.arrayContaining(["phone_match"]) });
+    const noName = contact({ displayName: "+44 20 7946 0000", phonesE164: ["+442079460000"] });
+    expect(scorePair(alice, noName)).toMatchObject({ reasons: ["phone_match"] });
+  });
+});

@@ -17,6 +17,7 @@ type Preview =
       sampleRows: string[][];
       suggestedMapping: Mapping;
       usedSavedTemplate: boolean;
+      headerless?: boolean;
       signature: string;
     }
   | {
@@ -143,10 +144,16 @@ export function ImportFlow() {
             </h2>
             {preview.usedSavedTemplate && (
               <span className="text-xs text-muted-foreground">
-                using your saved mapping for this file shape
+                using the choices you made last time for a file like this
               </span>
             )}
           </div>
+          {preview.headerless && (
+            <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-foreground">
+              This file has no row of column titles, so the columns are numbered. Rolo has guessed what it can
+              from what is in them — check each one against the first rows shown beside it.
+            </p>
+          )}
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full text-[12px]">
               <tbody>

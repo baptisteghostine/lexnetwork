@@ -1,5 +1,6 @@
 import "server-only";
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -21,7 +22,7 @@ import {
 } from "@/lib/contacts/normalize";
 import { normalizeLinkedInUrl } from "@/lib/imports/linkedin";
 import { toE164 } from "@/lib/imports/phone";
-import { planRow, type StoredSnapshot } from "@/lib/imports/planner";
+import { couldBeSamePerson, effectiveName, planRow, type StoredSnapshot } from "@/lib/imports/planner";
 import { isImportableRow } from "@/lib/imports/mapping";
 import {
   summarize,
@@ -38,6 +39,14 @@ export type ImportKind = "csv_import" | "vcard_import";
 function sourceOf(kind: ImportKind): string {
   return kind === "csv_import" ? "csv" : "vcard";
 }
+
+const PHOTO_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
 
 function phoneRegion(): string | undefined {
   return getSetting<string>("phone_default_region") ?? undefined;
@@ -77,22 +86,34 @@ export function matchContact(
       if (hit) return { contactId: hit.contactId, matchedBy: "url" };
     }
   }
+  // An address or a number can belong to several people — an info@
+  // mailbox, a switchboard, a family landline. Everyone who has it is
+  // looked at, and the row is theirs only if the names could be one
+  // person's. Otherwise it is a new contact (and the duplicates page can
+  // still offer the pair). Taking the first holder renamed Alice to Bob.
+  const incoming = effectiveName(row);
   for (const e of row.emails) {
-    const hit = db
-      .select({ contactId: contactEmails.contactId })
+    const hits = db
+      .select({ contactId: contactEmails.contactId, firstName: contacts.firstName, lastName: contacts.lastName })
       .from(contactEmails)
+      .innerJoin(contacts, eq(contacts.id, contactEmails.contactId))
       .where(eq(contactEmails.emailNormalized, normalizeEmail(e.email)))
-      .get();
+      .orderBy(contactEmails.contactId)
+      .all();
+    const hit = hits.find((h) => couldBeSamePerson(incoming, h));
     if (hit) return { contactId: hit.contactId, matchedBy: "email" };
   }
   for (const p of row.phones) {
     const num = e164(p.phone);
     if (!num) continue;
-    const hit = db
-      .select({ contactId: contactPhones.contactId })
+    const hits = db
+      .select({ contactId: contactPhones.contactId, firstName: contacts.firstName, lastName: contacts.lastName })
       .from(contactPhones)
+      .innerJoin(contacts, eq(contacts.id, contactPhones.contactId))
       .where(eq(contactPhones.phoneE164, num))
-      .get();
+      .orderBy(contactPhones.contactId)
+      .all();
+    const hit = hits.find((h) => couldBeSamePerson(incoming, h, true));
     if (hit) return { contactId: hit.contactId, matchedBy: "phone" };
   }
   // Name match only when the row has no email/phone AND exactly one
@@ -342,9 +363,13 @@ function applyPlan(
       .from(contacts)
       .where(eq(contacts.id, contactId))
       .get();
-    if (c && !c.photoPath) {
-      const ext = row.photoBase64.mime.split("/")[1]?.slice(0, 5) || "jpg";
-      const rel = path.join("attachments", "photos", `${contactId}.${ext}`);
+    // Only the picture types a browser shows as a picture; anything else
+    // a vCard calls a photo is left out. The file name carries a random
+    // part: named by the contact's id alone, a deleted contact's picture
+    // was the next contact's file (ids are handed out again).
+    const ext = PHOTO_EXTENSIONS[row.photoBase64.mime.trim().toLowerCase()];
+    if (c && !c.photoPath && ext) {
+      const rel = path.join("attachments", "photos", `${contactId}-${crypto.randomBytes(6).toString("hex")}.${ext}`);
       fs.mkdirSync(path.join(DATA_DIR, "attachments", "photos"), {
         recursive: true,
       });

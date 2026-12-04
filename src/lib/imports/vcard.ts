@@ -1,8 +1,10 @@
-// vCard 3.0 / 4.0 parser covering the properties Rolo stores:
+// vCard 2.1 / 3.0 / 4.0 parser covering the properties Rolo stores:
 // N, FN, ORG, TITLE, TEL, EMAIL, BDAY, URL, NOTE, ADR, PHOTO.
-// Not supported: vCard 2.1 quoted-printable encoding (pre-2000 exports) —
-// such lines are skipped rather than mangled.
+// 2.1 is not a museum piece: Android's contacts app and Outlook still
+// write it, with every non-ASCII value quoted-printable encoded. Those
+// lines used to be skipped, so "José" arrived with no name at all.
 
+import { saneBirthday } from "./mapping";
 import type { ImportRow } from "./types";
 
 type VProp = {
@@ -13,9 +15,23 @@ type VProp = {
 
 export function parseVcards(input: string): ImportRow[] {
   const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
-  // Unfold: CRLF (or LF) followed by space/tab continues the previous line.
-  const unfolded = text.replace(/\r?\n[ \t]/g, "");
-  const lines = unfolded.split(/\r?\n/);
+  // Two ways a value continues on the next line: a line starting with a
+  // space or tab (3.0/4.0 folding), and — only for a quoted-printable
+  // value — a line ending in "=" (a soft break).
+  const lines: string[] = [];
+  const physical = text.split(/\r?\n/);
+  for (let i = 0; i < physical.length; i++) {
+    let line = physical[i];
+    if (/^[ \t]/.test(line) && lines.length > 0) {
+      lines[lines.length - 1] += line.slice(1);
+      continue;
+    }
+    const colon = line.indexOf(":");
+    if (colon > 0 && /ENCODING=QUOTED-PRINTABLE|;QUOTED-PRINTABLE/i.test(line.slice(0, colon))) {
+      while (line.endsWith("=") && i + 1 < physical.length) line = line.slice(0, -1) + physical[++i];
+    }
+    lines.push(line);
+  }
 
   const cards: VProp[][] = [];
   let current: VProp[] | null = null;
@@ -56,8 +72,41 @@ function parseLine(line: string): VProp | null {
       params[key] = params[key] ? `${params[key]},${val}` : val;
     }
   }
-  if (params.ENCODING?.toUpperCase() === "QUOTED-PRINTABLE") return null;
-  return { name, params, value };
+  const quotedPrintable =
+    params.ENCODING?.toUpperCase() === "QUOTED-PRINTABLE" || /(^|,)QUOTED-PRINTABLE(,|$)/i.test(params.TYPE ?? "");
+  return { name, params, value: quotedPrintable ? decodeQuotedPrintable(value, params.CHARSET) : value };
+}
+
+/**
+ * "=C3=A9" → "é". The bytes are in the charset the line names (UTF-8
+ * when it names none; Windows-1252 if they are not valid UTF-8). An
+ * encoded semicolon is data, not a separator between name parts, so it
+ * comes out escaped the way 3.0 writes it.
+ */
+function decodeQuotedPrintable(value: string, charset: string | undefined): string {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 0; i < value.length; i++) {
+    const hex = value.slice(i + 1, i + 3);
+    if (value[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(hex)) {
+      const byte = parseInt(hex, 16);
+      if (byte === 0x3b) bytes.push(0x5c); // ";" → "\;"
+      bytes.push(byte);
+      i += 2;
+    } else {
+      bytes.push(...encoder.encode(value[i]));
+    }
+  }
+  const buf = Uint8Array.from(bytes);
+  const label = (charset ?? "utf-8").toLowerCase();
+  for (const candidate of [label, "utf-8"]) {
+    try {
+      return new TextDecoder(candidate, { fatal: true }).decode(buf);
+    } catch {
+      // An unknown charset name, or bytes that are not in it: try the next.
+    }
+  }
+  return new TextDecoder("windows-1252").decode(buf);
 }
 
 function findUnquotedColon(line: string): number {
@@ -185,13 +234,14 @@ function cardToRow(props: VProp[]): ImportRow {
   return row;
 }
 
-function parseBday(v: string): ImportRow["birthday"] | null {
-  // 1990-03-14 | 19900314 | --03-14 | --0314 (year-less)
+function parseBday(raw: string): ImportRow["birthday"] | null {
+  // 1990-03-14 | 19900314 | --03-14 | --0314 (year-less), each possibly
+  // followed by a time ("1990-03-14T00:00:00Z"). The date is checked: a
+  // month 13 is not stored, and Apple's 1604 ("no year") is no year.
+  const v = raw.replace(/T.*$/, "");
   let m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(v);
-  if (m) {
-    return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
-  }
+  if (m) return saneBirthday({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) }) ?? null;
   m = /^--(\d{2})-?(\d{2})$/.exec(v);
-  if (m) return { year: null, month: Number(m[1]), day: Number(m[2]) };
+  if (m) return saneBirthday({ year: null, month: Number(m[1]), day: Number(m[2]) }) ?? null;
   return null;
 }

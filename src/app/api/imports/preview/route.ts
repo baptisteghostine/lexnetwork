@@ -7,8 +7,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { DATA_DIR } from "@/db/client";
 import { isAuthenticated } from "@/lib/auth";
 import { parseCsv } from "@/lib/imports/csv";
+import { decodeText } from "@/lib/imports/decode";
 import {
   guessMapping,
+  guessMappingFromRows,
   headerSignature,
   type Mapping,
 } from "@/lib/imports/mapping";
@@ -17,6 +19,7 @@ import { getSetting } from "@/lib/settings";
 import { declaresOversizeBody, isCrossSiteRequest } from "@/lib/auth/request-guard";
 
 const MAX_BYTES = 50 * 1024 * 1024;
+const TOO_LARGE = "That file is larger than 50 MB, the most Rolo takes in one import. Split it in two and import each half.";
 const TMP_DIR = path.join(DATA_DIR, "imports", "tmp");
 
 // Uploads are only deleted on a successful apply; dry runs and abandoned
@@ -46,18 +49,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
   }
   if (declaresOversizeBody(req.headers, MAX_BYTES + 64 * 1024)) {
-    return NextResponse.json({ error: "file too large" }, { status: 413 });
+    return NextResponse.json({ error: TOO_LARGE }, { status: 413 });
   }
   const form = await req.formData().catch(() => null);
   const file = form?.get("file");
   if (!(file instanceof File)) {
-    return NextResponse.json({ error: "no file" }, { status: 400 });
+    return NextResponse.json({ error: "No file arrived. Choose the file again." }, { status: 400 });
   }
-  if (file.size === 0 || file.size > MAX_BYTES) {
-    return NextResponse.json({ error: "file too large" }, { status: 413 });
+  if (file.size === 0) {
+    return NextResponse.json({ error: "That file is empty — there is nothing in it to import." }, { status: 400 });
+  }
+  if (file.size > MAX_BYTES) {
+    return NextResponse.json({ error: TOO_LARGE }, { status: 413 });
   }
   const buf = Buffer.from(await file.arrayBuffer());
-  const text = buf.toString("utf8");
+  // A spreadsheet or a ZIP renamed to .csv reads as noise; say what it is.
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+    return NextResponse.json(
+      {
+        error: /\.xlsx?$/i.test(file.name)
+          ? "That is an Excel workbook. In Excel choose File → Save As → CSV, and upload the CSV."
+          : "That is a ZIP or an Excel workbook, not a CSV or vCard file. A LinkedIn export ZIP goes in the LinkedIn card on the Imports page; a spreadsheet needs saving as CSV first.",
+      },
+      { status: 400 }
+    );
+  }
+  const text = decodeText(buf).text;
   const sha = crypto.createHash("sha256").update(buf).digest("hex");
 
   const isVcf =
@@ -74,6 +91,12 @@ export async function POST(req: NextRequest) {
 
   if (isVcf) {
     const cards = parseVcards(text);
+    if (cards.length === 0) {
+      return NextResponse.json(
+        { error: "No contacts were found in that file. A vCard file has one BEGIN:VCARD … END:VCARD block per person." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json({
       token,
       kind: "vcard",
@@ -92,18 +115,40 @@ export async function POST(req: NextRequest) {
 
   const table = parseCsv(text);
   if (table.headers.length === 0) {
-    return NextResponse.json({ error: "empty file" }, { status: 400 });
+    return NextResponse.json({ error: "That file has no rows in it." }, { status: 400 });
+  }
+  if (table.rows.length === 0) {
+    return NextResponse.json(
+      { error: "That file has a header row and nothing under it — there is nobody to import." },
+      { status: 400 }
+    );
+  }
+  if (table.headers.length === 1) {
+    return NextResponse.json(
+      {
+        error:
+          "Rolo could only find one column in that file, so it cannot tell a name from an address. Open it in a spreadsheet, check each kind of information is in its own column, and save it again as CSV.",
+      },
+      { status: 400 }
+    );
   }
   const signature = headerSignature(table.headers);
-  const savedMapping = getSetting<Mapping>(`import.mapping.${signature}`);
+  // A template is remembered by the column titles; a file without titles has none to remember by.
+  const savedMapping = table.headerless ? undefined : getSetting<Mapping>(`import.mapping.${signature}`);
   return NextResponse.json({
     token,
     kind: "csv",
     headers: table.headers,
     totalRows: table.rows.length,
     sampleRows: table.rows.slice(0, 5),
-    suggestedMapping: savedMapping ?? guessMapping(table.headers),
-    usedSavedTemplate: Boolean(savedMapping),
+    suggestedMapping:
+      savedMapping && savedMapping.length === table.headers.length
+        ? savedMapping
+        : table.headerless
+          ? guessMappingFromRows(table.rows)
+          : guessMapping(table.headers),
+    usedSavedTemplate: Boolean(savedMapping && savedMapping.length === table.headers.length),
+    headerless: table.headerless,
     signature,
   });
 }
