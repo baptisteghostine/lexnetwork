@@ -887,6 +887,127 @@ backup exists.
 
 ---
 
+## Audit before opening Rolo to other people (2026-12-04)
+
+Five independent reviews of the whole app, each told to look for what a
+stranger would hit that the author never does, plus one analysis of what
+it takes to serve many accounts (see "Going multi-user" at the end of
+this file). Every finding is listed here, one line each, with where it
+is and whether it is fixed. `[x]` = fixed with a regression test in the
+commit named; `[ ]` = open. "Ran" findings were reproduced against a
+migrated database by the reviewer; "read" ones were established from the
+code. Nothing here is hidden behind "known limitations": if it is open,
+it is on this list.
+
+### Security (hosted-app review)
+
+- [x] S1 HIGH — attachments served inline under the uploader's own Content-Type: an .html/.svg ran as a page on Rolo's origin (`api/attachments/[id]`). Fixed 8570b3c.
+- [x] S2 HIGH — SQL injection through `sort.dir` in the `runFilter` action (`lib/filters/compile.ts` orderBy). Fixed 8570b3c; the filter is no longer an action.
+- [ ] S3 HIGH for hosting — nothing knows whose data is whose (cookie payload `{exp}`, one password, no owner on any row, one `secret.key`). This is the multi-user work itself; see "Going multi-user".
+- [ ] S4 MEDIUM — anyone can keep the owner locked out: one global failed-login counter (`lib/auth/login-throttle.ts`). A deliberate owner decision (SPEC Decisions §6) that needs re-deciding for a hosted service: per-client counter under a high global ceiling.
+- [x] S5 MEDIUM — sessions could not be revoked; a copied cookie survived a password reset. Fixed 8570b3c (session generation).
+- [x] S6 MEDIUM — zip bombs (`lib/imports/linkedin.ts`, `lib/whatsapp/export.ts`) and bodies buffered before the size check. Fixed 8570b3c.
+- [x] S7 MEDIUM — the export and the Settings page handed out live credentials (password hash, extension token, client secrets, SMTP password). Fixed 8570b3c. Still open: the extension token and client secrets are stored in plaintext in `settings` (see Y17).
+- [x] S8 MEDIUM — cookie-authenticated route handlers had no origin check. Fixed 8570b3c.
+- [x] S9 MEDIUM for hosting — a fresh instance belongs to whoever opens `/setup` first. Fixed 8570b3c (`ROLO_SETUP_TOKEN`).
+- [x] S10 LOW–MEDIUM — no response-hardening headers. Fixed 8570b3c (nosniff, no framing, referrer policy, HSTS, permissions policy). Open: a full script CSP (needs nonces); the session cookie is `Secure` only when the proxy sends `X-Forwarded-Proto`; `ROLO_BIND` defaults to `0.0.0.0`.
+- [x] S11 LOW — formula injection in `contacts.csv`. Fixed 8570b3c.
+- [x] S12 LOW — stored link schemes unrestricted (`javascript:` from a vCard). Fixed 8570b3c.
+- [ ] S13 LOW today — Google/LinkedIn connect `state` is a bare signed timestamp, not tied to the session (`server/sync/oauth-state.ts`). Matters once there are accounts.
+- [ ] S14 LOW — scrypt at Node defaults (N=16384), below current guidance; rehash-on-login needed to raise it (`lib/auth/password.ts`).
+- [ ] S15 — operator risks that appear with untrusted accounts: free-form SMTP host is an internal port probe (`server/settings.ts`, `lib/digest/send.ts`); AI actions spend the operator's key with no per-account limit.
+
+### People, notes, timeline (P)
+
+- [ ] P1 — a note that @-mentions a contact or group later merged/deleted can never be saved again (FK error), and after id reuse attaches to a stranger (`server/note-sync.ts`, `lib/dedupe/merge.ts`).
+- [ ] P2 — `calendar_events.attendees` keeps the id of a deleted/merged contact: contact saves and calendar reconcile throw, and a new contact reusing the id inherits the meetings (`server/sync/calendar.ts` reconcileMeetingInteractions).
+- [ ] P3 — attaching a file discards what was typed during the upload; several files keep only the last link (`components/note-editor.tsx:263-281`).
+- [ ] P4 — bulk selection in the contacts list survives paging/sorting/filtering, so bulk actions hit people no longer on screen (`components/contacts-list.tsx`).
+- [x] P5 — a new attachment could show an old deleted file (id reuse + year-long immutable cache). Fixed 8570b3c.
+- [ ] P6 — saving the contact edit form replaces the whole record: a stale form overwrites newer data, and every email/phone/link/tag is re-stamped as the owner's, which also breaks agent undo (`server/contacts.ts:132-315`).
+- [ ] P7 — note autosave has no conflict check (two tabs overwrite each other) and can drop the last keystrokes (`api/notes/[id]`, `note-editor.tsx:164-208`).
+- [ ] P8 — the contact form crashes on two phones that are the same number, or a tag/group deleted in another tab (`server/contacts.ts:155-251`).
+- [x] P9 — same as S1.
+- [ ] P10 — tags, groups, custom fields and logged interactions delete on one click with no confirmation or count.
+- [ ] P11 — a group cannot be deleted when a sub-group shares a top-level group's name (`server/groups.ts:95`).
+- [ ] P12 — "Log a meeting" / "Log interaction" default to when the page loaded, not now (`quick-add.tsx:38`, `log-interaction.tsx:38`).
+- [ ] P13 — interactions can be logged in the future (`server/interaction-core.ts:73`, `quick-add.tsx:107` stamps noon).
+- [ ] P14 — quick log submits twice on a double Enter and on the Enter that confirms IME text (`quick-add.tsx:101-124`).
+- [ ] P15 — a typed time is read in the browser's zone but shown in the owner's (`log-interaction.tsx`, `quick-add.tsx`). Partly addressed: a new account now adopts the browser's timezone (8ffe679).
+- [ ] P16 — in the Archived list, clicking a sort switches to active contacts (sort links drop `archived=1`).
+- [ ] P17 — inline title/company cells show a value that was not saved (`contacts-list.tsx:74-86`).
+- [ ] P18 — an AI note summary is never invalidated when the note changes and cannot be removed (`api/notes/[id]`, `server/ai.ts:298-313`).
+- [ ] P19 — the edit form refuses contacts with imported data it did not produce, in schema jargon ("socials.0.url: Invalid URL"); blank rows from "Add" fail validation. Partly addressed: scheme-less links are now fixed on import and save (8570b3c).
+- [ ] P20 — smaller: timeline shows raw markdown for notes and stops at 100 with no pager; an empty note re-opens in edit mode on every visit; the description is labelled markdown but printed plain; several actions throw instead of returning an error when the contact was deleted in another tab; group emoji limited to 8 UTF-16 units; "Last interaction" counts 24-hour blocks.
+
+### Today, keep-in-touch, reminders, jobs, search (T)
+
+- [ ] T1 HIGH — search misses people by surname/company/title once the address book is large: FTS candidates `LIMIT 80` with no `ORDER BY rank` (`server/search.ts:47-52`); queries under 3 characters match only the start of the display name.
+- [x] T2 HIGH — until Settings is saved the "owner's timezone" is the server's (UTC in Docker). Fixed 8ffe679 (adopted from the browser on first use). Open: the reminder form reads and writes in the browser's zone while lists and recurrence use the setting.
+- [ ] T3 HIGH — "Today's agenda" shows all-day events from the wrong day in every timezone (`server/today-data.ts:283-299`; same as Y6).
+- [ ] T4 HIGH — a reminder with a date and no time is emailed the day after it was due and is absent from Today until 09:00 (`reminder-form.tsx`, `today-data.ts:132-137`).
+- [ ] T5 HIGH — a recurring reminder whose start is in the past fires every missed occurrence, one per tick (`server/reminder-core.ts:76`, `lib/reminders/fire.ts:115`).
+- [ ] T6 HIGH — deleting the upcoming occurrence of a recurring reminder silently kills the rule (`server/reminders.ts:174-194`).
+- [ ] T7 — "Monthly" started on the 29th–31st skips short months; "Yearly" on 29 Feb fires every four years (`lib/reminders/engine.ts:64-81`).
+- [ ] T8 — snoozing a fired recurring occurrence makes the series skip, then double (`server/reminders.ts:78-86`, `lib/reminders/fire.ts:45-56`).
+- [ ] T9 — "Worth reconnecting": anyone once dismissed is never shown again yet still uses up a daily pick (`server/resurface.ts:78-112`).
+- [ ] T10 — with no SMTP (every new install) the digest job dies every morning and a red banner appears on every page, linking to the wrong settings tab (`jobs/scheduler.ts:239-276`, `lib/health.ts`).
+- [ ] T11 — saved views freeze "not spoken in 90+ days" and "added this year" at the moment they were clicked (`components/filter-bar.tsx:189-253`).
+- [ ] T12 — company/title/education/custom-field "contains" filters miss non-ASCII capitals and accents (`lib/filters/compile.ts:26-38`).
+- [ ] T13 — a custom RRULE that can never occur is accepted, reported as created, and vanishes (`lib/reminders/engine.ts:24-49`).
+- [ ] T14 — snooze arithmetic: "tomorrow" is +24 h, "+1 month" uses the server's clock, an expired snooze is still displayed (`lib/cadence/engine.ts:108-127`).
+- [ ] T15 — keep-in-touch board: Undo from Custom lands in Uncategorized; dropping a card on its own column re-assigns it; fast keys apply twice (`components/keep-in-touch-board.tsx`).
+- [ ] T16 — a saved view can silently start filtering by a different tag after a delete reuses the id (`lib/filters/compile.ts:71-86`).
+- [ ] T17 — one failed brief email blocks the briefs for later meetings (`jobs/meeting-prep.ts:241-270`).
+- [ ] T18 LOW — command palette: Enter acts on stale results; "g a" is contested with the bare `a` hotkey.
+- [ ] T19 LOW — after downtime across the digest hour two digests go out minutes apart; digest hour 0 in a zone whose clocks change at midnight skips a day.
+- [ ] T20 LOW — client timestamps are not range-checked (a huge snooze value makes the Reminders page unrenderable); `updateReminderAction` throws when the contact was deleted elsewhere.
+- [ ] T21 — scale notes: Today's due list and the digest are unbounded; the primary-email lookup binds every due id (SQLite's limit is 32,766).
+
+### Imports, duplicates, export (I)
+
+- [ ] I1 — an import replaces one person with another when two rows share a phone or email (`server/import-engine.ts:80-97`, `lib/imports/planner.ts:121-124`).
+- [ ] I2 — a new LinkedIn connection with a common name is merged into the existing namesake, then flip-flops on every later import (`server/linkedin-import.ts:524-551`).
+- [ ] I3 — a LinkedIn ZIP without `Profile.csv` (which the card's own instructions produce) marks every message inbound and drops threads the owner wrote last.
+- [ ] I4 — merge drops rows from newer tables (`ai_suggestions`, `ai_annotations`; `agent_calls.contact_id` and `contact_suggestions.contact_id` nulled), and undo overwrites edits made since the merge (`lib/dedupe/merge.ts`).
+- [ ] I5 — undo of a merge becomes impossible once the loser's id is reused (`merge.ts:632-637`).
+- [ ] I6 — while an export downloads, every write on the app's one connection throws "busy executing a query" (`lib/export/build.ts` iterators held across yields).
+- [ ] I7 — CSV files real people have are mis-read silently: Windows-1252, UTF-16, semicolon/tab delimiters, no header row (`api/imports/preview`, `lib/imports/csv.ts`).
+- [ ] I8 — vCard 2.1 with quoted-printable (Android, Outlook, any non-ASCII name) loses the name (`lib/imports/vcard.ts:59`).
+- [ ] I9 — the extension's location run does not stop when LinkedIn refuses (only on 429) and burns the queue for 180 days — against the "fail loud and stop" term in CLAUDE.md (`extension/content.js:200-304`).
+- [ ] I10 — large imports freeze the whole app (per-row scans of all socials/contacts), and conflicts past row 5,000 can never be reviewed (`import-engine.ts:69-114,628`).
+- [ ] I11 — duplicate suggestions pair unrelated nameless contacts, and "Select exact matches" includes people who merely share a switchboard (`lib/dedupe/matcher.ts`).
+- [ ] I12 — "Accept incoming" on a name conflict leaves `display_name` and search stale (`server/imports.ts:46-48`).
+- [ ] I13 — "Log this conversation" drops messages sent in the same minute (`extension/content.js:672-691`, `lib/linkedin/capture.ts:128-133`).
+- [ ] I14 — a paging failure in the connection sync finishes as "Done" with a tick (`extension/content.js`, `api/linkedin/extension/route.ts:180-201`).
+- [ ] I15 — Outlook CSV: job title and most phones are dropped by the default mapping (`lib/imports/mapping.ts:39-72`).
+- [ ] I16 — a dead "running" record stops the extension's weekly auto-sync for good (`extension/background.js:187`).
+- [ ] I17 — there is no way to restore an export outside a unit test (`restoreTableJson` has no script or UI).
+- [ ] I18 — contact photos are named by contact id, and ids are reused (`import-engine.ts:346-347`).
+- [ ] I19 — values silently dropped or stored wrong: non-ISO birthdays, month 13, the iPhone "1604" year, two emails in one cell (`lib/imports/mapping.ts`, `vcard.ts`).
+- [ ] I20 — error messages that tell a stranger nothing ("file too large" for an empty file; no hint that the delimiter is wrong).
+
+### Google sync, AI, map (Y)
+
+- [ ] Y1 — an expired Google connection can only be fixed by Disconnect, which deletes cursors, aliases and every calendar event and restarts a two-year backfill (`components/integrations-panel.tsx:185-200`, `server/integrations.ts:286-296`).
+- [ ] Y2 — **privacy rule broken:** WhatsApp message text is sent to the in-app AI provider through profile cards, drafts, Ask and the voice guide, and stored in `ai_calls.prompt` (`lib/prep/build.ts:128-134`, `server/ai-voice.ts:32-47`).
+- [ ] Y3 — unsent Gmail drafts (and spam/trash) are recorded as sent email and reset the keep-in-touch clock (`lib/sync/gmail.ts:110-136`: `labelIds` never read).
+- [ ] Y4 — the calendar window is fetched once and never moves; incremental requests drop `singleEvents=true` (`lib/sync/gcal.ts:13-34`).
+- [ ] Y5 — reconnecting in place keeps another mailbox's cursors and wipes aliases (`api/google/callback/route.ts:47-55`).
+- [ ] Y6 — all-day events show on two days, which two depending on timezone (same as T3).
+- [ ] Y7 — the first Gmail backfill runs at 1,000 messages per 15 minutes with no new mail until it finishes (`server/sync/gmail.ts:41,415-419`).
+- [ ] Y8 — Gmail sync has no mutual exclusion with "Sync now", alias changes or Disconnect (`server/integrations.ts:254-311`).
+- [ ] Y9 — a token that expires mid-run tells the user to reconnect (`server/sync/accounts.ts:142`).
+- [ ] Y10 — "Tag all untagged" is one unbounded job with no backoff, and partial failure counts as success (`server/ai-batch.ts:135-201`).
+- [ ] Y11 — a profile card that fails is retried forever and blocks the queue behind it (`server/ai-enrich.ts:202-283`).
+- [ ] Y12 — the post-meeting follow-up stores the model's markdown unsanitised: an image or a mention injected through a meeting title (`server/followups.ts:99-124`).
+- [ ] Y13 — a calendar meeting the owner deletes from a timeline comes back within 30 minutes (`server/sync/calendar.ts:246-264`).
+- [ ] Y14 — granted scopes are never checked after consent (`api/google/callback/route.ts:32-55`).
+- [ ] Y15 — historyId-expiry recovery fetches every message twice and its cap is silent (`server/sync/gmail.ts:596-627`).
+- [ ] Y16 — redirects can replay the prompt and API key to another allowlisted host; no request timeout (`lib/net/fetch.ts:77-105`).
+- [ ] Y17 — Google client secret and SMTP password are stored in plaintext (`server/integrations.ts:244-249`, `server/settings.ts:228`).
+- [ ] Y18 — a location string Nominatim rejects blocks the geocode queue (`server/sync/geocode.ts:93-122`).
+
 ## Phase 1 — Skeleton + contacts you can actually use
 
 **Goal:** open a browser, log in, create/edit/browse contacts. The app exists.
