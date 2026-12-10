@@ -1787,13 +1787,16 @@ which decides what gets built next.
    person (section 1).
 2. **Who first?** Ten to twenty people you know, by invitation, for a
    month. They will find what five reviews did not.
+   **Decided 2026-12-10: ten people the owner knows, by invitation.**
 3. **Gmail for customers?** If you want it at a public launch, start
    Google's review now — it is the longest lead time here and runs in
    parallel with everything else. The beta fits inside the 100-person
    allowance meanwhile.
 4. **The LinkedIn extension for customers?** No. Export file only.
+   **Decided 2026-12-10: no extension for other people, for now.**
 5. **AI for customers?** Off in the beta. Then a paid provider with a
    per-copy daily limit.
+   **Decided 2026-12-10: no AI for other people, for now.**
 6. **WhatsApp and the scheduled Claude run for customers?** Not in the
    beta. Both work per copy as they are; both are a lot to explain and
    to support.
