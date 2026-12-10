@@ -16,6 +16,7 @@ import {
 } from "@/server/sync/linkedin-enrich";
 import { geocodeEnabled, geocodeProgress } from "@/server/sync/geocode";
 import { getSetting, setSetting } from "@/lib/settings";
+import { isHosted, operatorGoogleCreds } from "@/lib/hosted";
 import { getSecretSetting, setSecretSetting } from "@/lib/secret-settings";
 import { ensureSyncJobs } from "@/jobs/scheduler";
 import {
@@ -48,6 +49,8 @@ export type IntegrationStatus = {
   provider: "google" | "linkedin";
   connected: boolean;
   credsConfigured: boolean;
+  /** The client comes from whoever runs this copy: nothing for the user to paste. */
+  credsFromOperator: boolean;
   accountEmail: string | null;
   status: string | null;
   lastError: string | null;
@@ -68,10 +71,12 @@ const RUN_KINDS: Record<"google" | "linkedin", string[]> = {
 
 function statusFor(provider: "google" | "linkedin"): IntegrationStatus {
   const account = getAccount(provider);
+  const credsFromOperator = provider === "google" && operatorGoogleCreds() !== null;
   const credsConfigured =
     provider === "google"
-      ? !!getSetting<string>("google.client_id") &&
-        getSecretSetting("google.client_secret") !== null
+      ? credsFromOperator ||
+        (!!getSetting<string>("google.client_id") &&
+          getSecretSetting("google.client_secret") !== null)
       : !!getSetting<string>("linkedin.client_id") &&
         getSecretSetting("linkedin.client_secret") !== null;
   let linkedinDomains: string[] = [];
@@ -102,6 +107,7 @@ function statusFor(provider: "google" | "linkedin"): IntegrationStatus {
     provider,
     connected: !!account,
     credsConfigured,
+    credsFromOperator,
     accountEmail: account?.accountEmail ?? null,
     status: account?.status ?? null,
     lastError: account?.lastError ?? null,
@@ -139,13 +145,18 @@ export async function readIntegrations(): Promise<{
   enrich: EnrichStatus;
   geocode: GeocodeStatus;
   mapboxConfigured: boolean;
+  /** Run for its user by an operator: the LinkedIn cards and city lookup are not offered (SPEC §19). */
+  hosted: boolean;
 }> {
   await requireAuth();
+  const hosted = isHosted();
   return {
+    hosted,
     google: statusFor("google"),
     linkedin: statusFor("linkedin"),
     // Generated on first view; the extension needs it to post (SPEC §9c).
-    extensionToken: ensureExtensionToken(),
+    // A hosted copy has no extension, so no token is ever made for one.
+    extensionToken: hosted ? "" : ensureExtensionToken(),
     enrich: enrichStatusNow(),
     geocode: { enabled: geocodeEnabled(), ...geocodeProgress() },
     mapboxConfigured: (getSetting<string>("mapbox.token") ?? "") !== "",

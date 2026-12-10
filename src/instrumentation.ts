@@ -8,15 +8,20 @@ export async function register(): Promise<void> {
     const path = await import("node:path");
     const { migrate } = await import("drizzle-orm/better-sqlite3/migrator");
     const { db } = await import("@/db/client");
+    const { recordBoot } = await import("@/lib/boot-state");
     try {
       migrate(db, {
         // Relative to cwd: the repo root in dev, /app in the Docker image
         // (the Dockerfile copies the migrations to the same relative path).
         migrationsFolder: path.join(process.cwd(), "src/db/migrations"),
       });
+      recordBoot({ migrated: true, failed: false });
     } catch (err) {
       // Loud, but never take the server down with a half-readable DB —
-      // every page will surface the underlying error anyway.
+      // every page will surface the underlying error anyway. The health
+      // address answers 503 from here on, so whoever runs this copy can
+      // tell without reading its log.
+      recordBoot({ migrated: false, failed: true });
       console.error("[rolo] migration on boot failed:", err);
     }
     const { startScheduler } = await import("@/jobs/scheduler");

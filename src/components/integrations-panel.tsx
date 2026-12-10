@@ -224,7 +224,24 @@ function GoogleCard({ data }: { data: IntegrationStatus }) {
         and read-only Calendar. Emails you send and meetings you attend become
         interactions automatically.
       </p>
-      {!data.connected && (
+      {!data.connected && data.credsFromOperator && (
+        <div className="space-y-1.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <p className="font-medium text-foreground">What you will see when you connect</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Google asks which account to use.</li>
+            <li>
+              Then a page saying <em>&ldquo;Google hasn&rsquo;t verified this app&rdquo;</em>. That is expected while
+              Rolo is in private testing with a few invited people. Choose <strong>Advanced</strong>, then{" "}
+              <strong>Go to Rolo</strong>.
+            </li>
+            <li>
+              Tick <strong>both</strong> boxes — mail and calendar — and continue. Rolo reads who you wrote to,
+              when, and the subject line, and your calendar. It never reads the text of a message.
+            </li>
+          </ol>
+        </div>
+      )}
+      {!data.connected && !data.credsFromOperator && (
         <CredsForm
           provider="google"
           configured={data.credsConfigured}
@@ -632,9 +649,12 @@ export function IntegrationsPanel({
   enrich,
   geocode,
   mapboxConfigured,
+  hosted = false,
 }: {
   /** Outcome of an OAuth round trip that just redirected back here. */
   notice?: ConnectNotice | null;
+  /** Run for its user by an operator: no LinkedIn cards, no city lookup (SPEC §19). */
+  hosted?: boolean;
   google: IntegrationStatus;
   linkedin: IntegrationStatus;
   extensionToken: string;
@@ -657,9 +677,13 @@ export function IntegrationsPanel({
         </p>
       )}
       <GoogleCard data={google} />
-      <LinkedInCard data={linkedin} />
-      <ExtensionPairing token={extensionToken} enrich={enrich} />
-      <GeocodeCard data={geocode} />
+      {!hosted && (
+        <>
+          <LinkedInCard data={linkedin} />
+          <ExtensionPairing token={extensionToken} enrich={enrich} />
+          <GeocodeCard data={geocode} />
+        </>
+      )}
       <MapboxCard configured={mapboxConfigured} />
     </div>
   );

@@ -14,6 +14,7 @@ import {
 } from "@/lib/geo/geocode";
 import { outboundFetch } from "@/lib/net/fetch";
 import { getSetting } from "@/lib/settings";
+import { isHosted } from "@/lib/hosted";
 
 // The geocode job (SPEC §7a city placement, decision #4). Runs off the
 // same scheduler as every other sync; the 'geocode' job kind has been
@@ -26,6 +27,10 @@ import { getSetting } from "@/lib/settings";
 // per distinct string, fanned out to everyone who shares it.
 
 export function geocodeEnabled(): boolean {
+  // Never from a hosted copy (SPEC §19): the public lookup service allows
+  // about one request a second for an application, all its users
+  // together, and many copies behind one address would each spend it.
+  if (isHosted()) return false;
   return getSetting<boolean>("geocode.enabled") ?? false;
 }
 

@@ -5,6 +5,7 @@ import { ConnectorPanel } from "@/components/connector-panel";
 import { CustomFieldsManager } from "@/components/custom-fields-manager";
 import { DataPanel } from "@/components/data-panel";
 import { IntegrationsPanel } from "@/components/integrations-panel";
+import { isHosted } from "@/lib/hosted";
 import { connectNotice } from "@/lib/sync/connect-errors";
 import {
   GeneralSettings,
@@ -53,7 +54,7 @@ const SECTIONS: { group: string; items: SectionItem[] }[] = [
   {
     group: "Connections",
     items: [
-      { id: "integrations", label: "Integrations", title: "Integrations", subtitle: "Calendar and email, LinkedIn, and the map." },
+      { id: "integrations", label: "Integrations", title: "Integrations", subtitle: isHosted() ? "Your calendar and email, and the map." : "Calendar and email, LinkedIn, and the map." },
       { id: "connector", label: "Claude connector", title: "Claude connector", subtitle: "Let your own Claude search Rolo and keep it up to date. You choose what it may change, and can disconnect it here at any time." },
     ],
   },
@@ -210,6 +211,7 @@ export default async function SettingsPage({
               enrich={integrations.enrich}
               geocode={integrations.geocode}
               mapboxConfigured={integrations.mapboxConfigured}
+              hosted={integrations.hosted}
             />
           )}
           {tab === "connector" && connector && (

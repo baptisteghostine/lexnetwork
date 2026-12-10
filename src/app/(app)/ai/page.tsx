@@ -2,6 +2,7 @@ import { AiPanel } from "@/components/ai-panel";
 import { AskPanel } from "@/components/ask-panel";
 import { VoicePanel } from "@/components/voice-panel";
 import { requireAuth } from "@/lib/auth";
+import { isHosted } from "@/lib/hosted";
 import { readAiAudit, readSuggestions, readVoice } from "@/server/ai";
 import { aiEnabled } from "@/server/ai-client";
 import { PageHeader } from "@/components/page-header";
@@ -14,6 +15,7 @@ export default async function AiPage() {
   // Pages guard themselves — see contacts/page.tsx for why.
   await requireAuth();
   const enabled = aiEnabled();
+  const hosted = isHosted();
   // The review queue is the owner's whether or not the in-app AI is on:
   // Claude suggests tags through the connector too (SPEC §17).
   const suggestions = await readSuggestions();
@@ -34,6 +36,12 @@ export default async function AiPage() {
             year”), get tag suggestions to approve, a reason to reach out when someone changes
             job, and a short summary of a long note. Nothing is ever applied without your yes.
           </EmptyState>
+          {hosted ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              They are not part of this early version of Rolo yet. Suggestions your own Claude makes through the
+              connector still arrive here for you to approve.
+            </p>
+          ) : (
           <details className="mt-3 text-xs text-muted-foreground">
             <summary className="cursor-pointer select-none">
               Running your own copy of Rolo? How to switch them on
@@ -49,6 +57,7 @@ export default async function AiPage() {
             in the server&apos;s environment and restart it.
           </p>
           </details>
+          )}
         </div>
       ) : null}
       {enabled && <AskPanel />}

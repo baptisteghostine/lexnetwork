@@ -8,6 +8,7 @@ import { outboundFetch } from "@/lib/net/fetch";
 import { getSessionSecret } from "@/lib/auth/secret";
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { getSetting } from "@/lib/settings";
+import { operatorGoogleCreds } from "@/lib/hosted";
 import { getSecretSetting } from "@/lib/secret-settings";
 import { refreshGoogleToken } from "@/lib/sync/google-auth";
 
@@ -106,6 +107,9 @@ export function googleClientCreds(): {
   clientId: string;
   clientSecret: string;
 } | null {
+  // The operator's client, when this copy is run for someone (SPEC §19).
+  const fromOperator = operatorGoogleCreds();
+  if (fromOperator) return fromOperator;
   const clientId = getSetting<string>("google.client_id");
   const clientSecret = getSecretSetting("google.client_secret");
   if (!clientId || !clientSecret) return null;
