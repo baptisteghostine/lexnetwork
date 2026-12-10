@@ -4,9 +4,17 @@
 #
 # Runs on the server, by whoever operates it. Each person gets a container
 # of their own with a data folder of their own, reachable only through the
-# Caddy container in front, at <name>.<FLEET_DOMAIN>. Nothing is shared
-# between copies: not the database, not the secret that seals its tokens,
-# not a network port.
+# web server in front, at <name>.<FLEET_DOMAIN>. Nothing is shared between
+# copies: not the database, not the secret that seals its tokens.
+#
+# Two ways to sit in front (FLEET_PROXY, worked out by itself if unset):
+#   host       the server already runs Caddy for something else — your own
+#              Rolo, say. That Caddy serves the copies too: each copy
+#              listens on a port of its own that only this machine can
+#              reach, and this script keeps a file of sites that the
+#              server's Caddyfile imports. Your own site is not touched.
+#   container  nothing holds ports 80 and 443 yet: the script starts a
+#              Caddy container that does.
 #
 #   fleet.sh init                 build the image, start the front door
 #   fleet.sh add <name>           create a person's copy
@@ -38,6 +46,15 @@ NETWORK="${FLEET_NETWORK:-rolo-fleet}"
 MEMORY="${FLEET_MEMORY:-512m}"
 TLS="${FLEET_TLS:-on}"
 PROXY="rolo-fleet-proxy"
+HOST_CADDYFILE="${FLEET_HOST_CADDYFILE:-/etc/caddy/Caddyfile}"
+PROXY_RELOAD="${FLEET_PROXY_RELOAD:-systemctl reload caddy}"
+PORT_BASE="${FLEET_PORT_BASE:-3101}"
+# A Caddyfile already on the server means a Caddy already owns the web ports.
+MODE="${FLEET_PROXY:-}"
+if [ -z "$MODE" ]; then
+  if [ -f "$HOST_CADDYFILE" ]; then MODE="host"; else MODE="container"; fi
+fi
+case "$MODE" in host | container) ;; *) printf 'fleet: FLEET_PROXY must be "host" or "container".\n' >&2; exit 1 ;; esac
 HEALTH_TRIES="${FLEET_HEALTH_TRIES:-30}"
 HEALTH_WAIT="${FLEET_HEALTH_WAIT:-2}"
 
@@ -93,9 +110,26 @@ wait_healthy() {
   return 1
 }
 
+port_of() { cat "$(copy_dir "$1")/port" 2>/dev/null || true; }
+
+# The next port after the highest one any copy has.
+next_port() {
+  local highest=$((PORT_BASE - 1)) name p
+  for name in $(copies); do
+    p="$(port_of "$name")"
+    if [ -n "$p" ] && [ "$p" -gt "$highest" ]; then highest="$p"; fi
+  done
+  printf '%s' $((highest + 1))
+}
+
 start_copy() { # name, image tag
   local name="$1" tag="$2" dir
   dir="$(copy_dir "$name")"
+  local publish=()
+  if [ "$MODE" = "host" ]; then
+    # Reachable from this machine only (127.0.0.1) — never from outside.
+    publish=(-p "127.0.0.1:$(port_of "$name"):3000")
+  fi
   "$DOCKER" run -d \
     --name "$(container "$name")" \
     --restart unless-stopped \
@@ -103,6 +137,7 @@ start_copy() { # name, image tag
     --memory "$MEMORY" \
     --env-file "$dir/copy.env" \
     -v "$dir/data:/app/data" \
+    ${publish[@]+"${publish[@]}"} \
     "$IMAGE:$tag" >/dev/null
 }
 
@@ -132,18 +167,50 @@ write_caddyfile() {
       say "	request_body {"
       say "		max_size 60MB"
       say "	}"
-      say "	reverse_proxy $(container "$name"):3000"
+      if [ "$MODE" = "host" ]; then
+        say "	reverse_proxy 127.0.0.1:$(port_of "$name")"
+      else
+        say "	reverse_proxy $(container "$name"):3000"
+      fi
       say "}"
     done
   } >"$ROOT/Caddyfile"
+  # The server's Caddy runs as its own user and has to be able to read this.
+  chmod 644 "$ROOT/Caddyfile"
+}
+
+run_reload() {
+  # shellcheck disable=SC2086
+  $PROXY_RELOAD >/dev/null 2>&1
 }
 
 reload_proxy() {
   write_caddyfile
+  if [ "$MODE" = "host" ]; then
+    run_reload || die "the server's Caddy did not accept the new list of copies (it keeps running with the old one). Try: caddy validate --config $HOST_CADDYFILE"
+    return 0
+  fi
   if "$DOCKER" inspect "$PROXY" >/dev/null 2>&1; then
     "$DOCKER" exec "$PROXY" caddy reload --config /etc/caddy/Caddyfile >/dev/null \
       || die "the front door did not accept the new list of copies; see: $DOCKER logs $PROXY"
   fi
+}
+
+# Host mode: the server's own Caddyfile gets one line that reads the
+# file of copies. Nothing else in it is changed, a copy of it is kept
+# first, and if Caddy refuses the result the line is taken out again.
+ensure_host_import() {
+  local line="import $ROOT/Caddyfile"
+  [ -f "$HOST_CADDYFILE" ] || die "$HOST_CADDYFILE is not there. Set FLEET_PROXY=container to let this script run its own web server, or FLEET_HOST_CADDYFILE to where yours is."
+  if grep -Fqx "$line" "$HOST_CADDYFILE"; then return 0; fi
+  cp "$HOST_CADDYFILE" "$HOST_CADDYFILE.before-rolo-fleet"
+  printf '\n# Other people'"'"'s copies of Rolo — kept by fleet/fleet.sh\n%s\n' "$line" >>"$HOST_CADDYFILE"
+  if ! run_reload; then
+    cp "$HOST_CADDYFILE.before-rolo-fleet" "$HOST_CADDYFILE"
+    run_reload || true
+    die "the server's Caddy refused the added line, so $HOST_CADDYFILE was put back as it was. Your own site is unaffected."
+  fi
+  say "Added one line to $HOST_CADDYFILE (the file as it was: $HOST_CADDYFILE.before-rolo-fleet)."
 }
 
 cmd_init() {
@@ -153,7 +220,10 @@ cmd_init() {
   say "Building the image (a few minutes the first time)…"
   "$DOCKER" build -q -t "$IMAGE:current" "$REPO" >/dev/null
   write_caddyfile
-  if ! "$DOCKER" inspect "$PROXY" >/dev/null 2>&1; then
+  if [ "$MODE" = "host" ]; then
+    ensure_host_import
+    say "Using the Caddy already on this server; your existing site is not changed."
+  elif ! "$DOCKER" inspect "$PROXY" >/dev/null 2>&1; then
     "$DOCKER" run -d --name "$PROXY" --restart unless-stopped --network "$NETWORK" \
       -p 80:80 -p 443:443 \
       -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" \
@@ -182,15 +252,23 @@ cmd_add() {
   mkdir -p "$dir/data"
   # The app runs as the image's unprivileged user (uid 1000).
   chown 1000:1000 "$dir/data" 2>/dev/null || say "Note: could not hand $dir/data to uid 1000; if the copy fails to start, run this script as root."
-  umask 077
-  {
-    say "# $(host_of "$name") — created $(date -u +%Y-%m-%d). Kept private: it holds the setup code."
-    say "ROLO_HOSTED=1"
-    say "ROLO_ALLOWED_ORIGINS=$(host_of "$name")"
-    say "ROLO_SETUP_TOKEN=$code"
-    [ -n "${GOOGLE_CLIENT_ID:-}" ] && say "GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID"
-    [ -n "${GOOGLE_CLIENT_SECRET:-}" ] && say "GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET"
-  } >"$dir/copy.env"
+  next_port >"$dir/port.new"
+  # Private to whoever runs this script: it holds the setup code and the
+  # Google client secret. (In a subshell, so nothing written later — the
+  # list of sites the web server reads — inherits the restriction.)
+  (
+    umask 077
+    {
+      say "# $(host_of "$name") — created $(date -u +%Y-%m-%d). Kept private: it holds the setup code."
+      say "ROLO_HOSTED=1"
+      say "ROLO_ALLOWED_ORIGINS=$(host_of "$name")"
+      say "ROLO_SETUP_TOKEN=$code"
+      [ -n "${GOOGLE_CLIENT_ID:-}" ] && say "GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID"
+      [ -n "${GOOGLE_CLIENT_SECRET:-}" ] && say "GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET"
+      true
+    } >"$dir/copy.env"
+  )
+  mv "$dir/port.new" "$dir/port"
 
   start_copy "$name" current
   if ! wait_healthy "$name"; then

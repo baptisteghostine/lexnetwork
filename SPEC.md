@@ -1338,9 +1338,12 @@ first people are ten the owner knows, by invitation.
 ### What a copy is
 
 - A container started from the same image as the owner's, with a data
-  folder nobody else's container can see, and no port of its own on the
-  server: it is reachable only through the proxy in front, at
-  `<name>.<domain>`.
+  folder nobody else's container can see, reachable from outside only
+  through the web server in front, at `<name>.<domain>`. Where the
+  server already runs Caddy (the owner's own Rolo), that Caddy serves
+  the copies: each listens on a port bound to the machine itself
+  (`127.0.0.1`), never to the network. Otherwise the script runs a Caddy
+  container and the copies publish no port at all.
 - Its own `secret.key` (generated in its data folder on first start), so
   one copy's stored tokens cannot be opened with another's key.
 - Started with a **setup code** (`ROLO_SETUP_TOKEN`) that the operator
@@ -1387,7 +1390,10 @@ A script on the server, run by the operator. There is no sign-up page:
 for ten invited people, the operator creating each copy *is* the
 invitation.
 
-- `init` builds the image and starts the proxy. `add <name>` creates the
+- `init` builds the image and sets up the front door: on a server with
+  a Caddyfile it adds one `import` line to it (keeping a copy of the
+  file, and taking the line out again if Caddy refuses it); elsewhere it
+  starts a Caddy container. `add <name>` creates the
   data folder, the setup code and the container, waits until the copy
   answers healthy, adds its address to the proxy, and prints the address
   and code to pass on — and the redirect address to add at Google.

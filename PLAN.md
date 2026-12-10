@@ -1829,9 +1829,10 @@ which decides what gets built next.
   for Docker and has not yet run on a server.
 - **Still to do before the ten**: a first run on the real server (start
   with a copy for yourself); the Google client and consent screen
-  (DEPLOY.md); deciding where the copies run, since your own Rolo's
-  proxy holds ports 80 and 443 on its machine; an off-machine place for
-  the backups. **Still open from M1**: the lockout rule (S4), a script
+  (DEPLOY.md); an off-machine place for the backups. **Decided
+  2026-12-10: the copies run on the same server as the owner's Rolo**;
+  the script uses the Caddy already there and leaves the owner's site
+  alone. **Still open from M1**: the lockout rule (S4), a script
   policy, and the connect "state" tied to the session.
 
 ## 6. What changes in CLAUDE.md if you say yes

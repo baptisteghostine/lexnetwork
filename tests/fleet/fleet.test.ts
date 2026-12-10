@@ -25,6 +25,7 @@ function fleet(args: string[], env: Record<string, string> = {}) {
       STUB_STATE: state,
       FLEET_ROOT: root,
       FLEET_DOMAIN: "rolo.example",
+      FLEET_PROXY: "container",
       FLEET_HEALTH_TRIES: "2",
       FLEET_HEALTH_WAIT: "0",
       GOOGLE_CLIENT_ID: "client-id.apps.example",
@@ -193,5 +194,80 @@ describe("the front door", () => {
     expect(fleet(["list"], { FLEET_DOMAIN: "" })).toMatchObject({ code: 1, out: expect.stringMatching(/FLEET_DOMAIN is not set/) });
     const list = fleet(["list"]);
     expect(list.out).toMatch(/ana\s+ana\.rolo\.example\s+running\s+ok/);
+  });
+});
+
+describe("sharing a server that already runs Caddy for something else", () => {
+  let hostCaddyfile: string;
+  let reloads: string;
+  const OWN_SITE = "myrolo.example {\n\treverse_proxy 127.0.0.1:3000\n}\n";
+  const shared = (args: string[], env: Record<string, string> = {}) =>
+    fleet(args, {
+      FLEET_PROXY: "host",
+      FLEET_HOST_CADDYFILE: hostCaddyfile,
+      // Stands in for `systemctl reload caddy`: notes that it was asked, and fails on demand.
+      FLEET_PROXY_RELOAD: `bash ${reloads}.sh`,
+      ...env,
+    });
+
+  beforeEach(() => {
+    fs.mkdirSync(path.dirname(root), { recursive: true });
+    hostCaddyfile = path.join(path.dirname(root), "host-Caddyfile");
+    reloads = path.join(path.dirname(root), "reloads");
+    fs.writeFileSync(hostCaddyfile, OWN_SITE);
+    fs.writeFileSync(`${reloads}.sh`, `echo reload >> ${reloads}\ntest ! -f ${reloads}.fail\n`);
+  });
+
+  it("adds one line to the server's Caddyfile, keeps the file as it was beside it, and starts no web server of its own", () => {
+    const res = shared(["init"]);
+    expect(res.code).toBe(0);
+    const now = fs.readFileSync(hostCaddyfile, "utf8");
+    expect(now.startsWith(OWN_SITE)).toBe(true); // the owner's own site, untouched
+    expect(now).toContain(`import ${root}/Caddyfile\n`);
+    expect(fs.readFileSync(`${hostCaddyfile}.before-rolo-fleet`, "utf8")).toBe(OWN_SITE);
+    expect(calls().some((c) => c.includes("caddy:2") || c.includes("-p 80:80"))).toBe(false);
+    // Running it again adds nothing.
+    shared(["init"]);
+    expect(fs.readFileSync(hostCaddyfile, "utf8")).toBe(now);
+  });
+
+  it("gives each copy a port only this machine can reach, and points the server's Caddy at it", () => {
+    shared(["init"]);
+    expect(shared(["add", "ana"]).code).toBe(0);
+    expect(shared(["add", "ben"]).code).toBe(0);
+    const run = (name: string) => calls().find((c) => c.startsWith("run ") && c.includes(`--name rolo-${name}`))!;
+    expect(run("ana")).toContain("-p 127.0.0.1:3101:3000");
+    expect(run("ben")).toContain("-p 127.0.0.1:3102:3000");
+    // Never on every interface, which Docker opens to the internet past a firewall.
+    expect(calls().some((c) => / -p (0\.0\.0\.0:)?\d+:3000/.test(c))).toBe(false);
+    expect(caddyfile()).toContain("ana.rolo.example {");
+    expect(caddyfile()).toContain("reverse_proxy 127.0.0.1:3101");
+    expect(caddyfile()).toContain("reverse_proxy 127.0.0.1:3102");
+    // Readable by the server's Caddy, which runs as its own user; the copy's settings are not.
+    expect(fs.statSync(path.join(root, "Caddyfile")).mode & 0o044).toBe(0o044);
+    expect(fs.statSync(path.join(root, "copies", "ana", "copy.env")).mode & 0o077).toBe(0);
+    expect(fs.readFileSync(reloads, "utf8").trim().split("\n").length).toBeGreaterThanOrEqual(3);
+
+    // A copy keeps its port through an upgrade, and a new copy never takes one in use.
+    shared(["upgrade"]);
+    expect(calls().filter((c) => c.startsWith("run ") && c.includes("--name rolo-ana")).at(-1)).toContain("-p 127.0.0.1:3101:3000");
+    shared(["remove", "ana"]);
+    shared(["add", "cara"]);
+    expect(run("cara")).toContain("-p 127.0.0.1:3103:3000");
+    expect(caddyfile()).not.toContain("3101");
+  });
+
+  it("puts the server's Caddyfile back if Caddy refuses the added line", () => {
+    fs.writeFileSync(`${reloads}.fail`, "");
+    const res = shared(["init"]);
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/was put back as it was\. Your own site is unaffected/);
+    expect(fs.readFileSync(hostCaddyfile, "utf8")).toBe(OWN_SITE);
+  });
+
+  it("works out which way to run from whether the server has a Caddyfile", () => {
+    // No FLEET_PROXY given: a Caddyfile on the server means Caddy is already there.
+    expect(fleet(["init"], { FLEET_PROXY: "", FLEET_HOST_CADDYFILE: hostCaddyfile, FLEET_PROXY_RELOAD: "true" }).out).toMatch(/Using the Caddy already on this server/);
+    expect(fleet(["list"], { FLEET_PROXY: "sideways" })).toMatchObject({ code: 1, out: expect.stringMatching(/must be "host" or "container"/) });
   });
 });

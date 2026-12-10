@@ -186,7 +186,8 @@ Path 3 was added on the owner's explicit instruction — requested once before P
 **Rolo for other people** (owner decisions 2026-12-10, SPEC §19, PLAN.md "Going multi-user") — the terms it is built under, not preferences:
 
 - **One copy per person; the app stays single-user.** Other people get a container and a data folder each. The non-goals above — multi-user auth, roles, teams, an admin panel — still bind the app: do not add an owner column, an account table, or any query that takes "whose". If a feature seems to need one, stop and tell the owner.
-- **Nothing is shared between copies.** Not the database, not `secret.key`, not `SESSION_SECRET`, not a published port. A copy is reachable only through the proxy in front.
+- **Nothing is shared between copies.** Not the database, not `secret.key`, not `SESSION_SECRET`. A copy is reachable from outside only through the web server in front; a port it publishes is bound to `127.0.0.1`, never to the network.
+- **The owner's own site comes first on a shared server** (owner, 2026-12-10: copies run on the same server as their Rolo). `fleet.sh` adds exactly one `import` line to the server's Caddyfile, keeps the file as it was beside it, and takes the line out if Caddy refuses it. It never rewrites, reorders or removes anything else there.
 - **What other people are not offered** (owner, 2026-12-10, "for now"): the LinkedIn browser extension and the in-app AI. The extension's risk was accepted by the owner for their own account, and by nobody else. Do not show either in a hosted copy, and do not give a hosted copy an AI key, without the owner saying so.
 - **Hosted switches come from the environment and default to off** (`lib/hosted.ts`). A copy started without them — the owner's own — behaves exactly as before. The operator's Google client outranks one saved in Settings.
 - **A hosted copy never calls the public map-lookup service.** Its policy is per application, all users together.

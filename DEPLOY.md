@@ -236,14 +236,25 @@ person, and read what it prints.
 
 ### Once
 
-1. **A server and a name.** A machine with Docker, ports 80 and 443
-   free, and a domain whose every sub-name points at it. With DuckDNS
-   that is already true: `anything.yourname.duckdns.org` resolves to the
-   same machine as `yourname.duckdns.org`.
-   Ports 80 and 443 can have only one owner. If your own Rolo's proxy is
-   on this machine it already holds them — use a second small server for
-   other people's copies (which also keeps their data and yours on
-   different disks).
+1. **A server and a name.** A machine with Docker, and a domain whose
+   every sub-name points at it. With DuckDNS that is already true:
+   `anything.yourname.duckdns.org` resolves to the same machine as
+   `yourname.duckdns.org`.
+   **The same server as your own Rolo is fine** (owner decision
+   2026-12-10). The script sees the Caddy already there
+   (`/etc/caddy/Caddyfile`) and uses it: each copy listens on a port
+   only that machine can reach (3101, 3102, …), and the script adds one
+   line to your Caddyfile that reads its own file of sites — your own
+   site's lines are not touched, the file as it was is kept beside it as
+   `Caddyfile.before-rolo-fleet`, and if Caddy refuses the line it is
+   taken out again. Run the script as root (`sudo`), since it edits that
+   file and reloads Caddy.
+   On a machine with nothing on ports 80 and 443 the script starts a
+   Caddy container of its own instead. `FLEET_PROXY=host|container`
+   forces either.
+   Sharing means your address book and theirs are on one disk and one
+   machine: a copy cannot read another's data, but an outage is
+   everyone's.
 2. **Settings.** `cp fleet/fleet.env.example fleet/fleet.env` and fill in
    `FLEET_DOMAIN`. The file is ignored by git and holds the Google
    client secret: keep it readable by you only (`chmod 600`).
