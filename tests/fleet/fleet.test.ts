@@ -1,0 +1,197 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// SPEC §19: one copy of Rolo per person. The script is exercised against
+// a stand-in for Docker (docker-stub.sh), which records what it was asked
+// to do. That proves the script's decisions — what it creates, in what
+// order, what it refuses, what it never deletes — not that Docker or
+// Caddy do what they are told; that part has only been run on a server.
+
+const SCRIPT = path.join(__dirname, "../../fleet/fleet.sh");
+const STUB = path.join(__dirname, "docker-stub.sh");
+let root: string;
+let state: string;
+
+function fleet(args: string[], env: Record<string, string> = {}) {
+  const res = spawnSync("bash", [SCRIPT, ...args], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "",
+      FLEET_DOCKER: STUB,
+      STUB_STATE: state,
+      FLEET_ROOT: root,
+      FLEET_DOMAIN: "rolo.example",
+      FLEET_HEALTH_TRIES: "2",
+      FLEET_HEALTH_WAIT: "0",
+      GOOGLE_CLIENT_ID: "client-id.apps.example",
+      GOOGLE_CLIENT_SECRET: "GOCSPX-operator-secret",
+      ...env,
+      // Only what is listed here reaches the script — not this process's environment.
+    } as unknown as NodeJS.ProcessEnv,
+  });
+  return { code: res.status, out: res.stdout + res.stderr };
+}
+const calls = () => (fs.existsSync(path.join(state, "calls.log")) ? fs.readFileSync(path.join(state, "calls.log"), "utf8").trim().split("\n") : []);
+const running = (name: string) => (fs.existsSync(path.join(state, `c-rolo-${name}`)) ? fs.readFileSync(path.join(state, `c-rolo-${name}`), "utf8") : null);
+const caddyfile = () => fs.readFileSync(path.join(root, "Caddyfile"), "utf8");
+const copyEnv = (name: string) => fs.readFileSync(path.join(root, "copies", name, "copy.env"), "utf8");
+
+beforeEach(() => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "rolo-fleet-"));
+  root = path.join(base, "fleet");
+  state = path.join(base, "docker");
+});
+afterEach(() => {
+  fs.rmSync(path.dirname(root), { recursive: true, force: true });
+});
+
+describe("creating a person's copy", () => {
+  it("needs the image first, then makes a container, a private data folder, a setup code and an address", () => {
+    expect(fleet(["add", "ana"])).toMatchObject({ code: 1, out: expect.stringMatching(/run: fleet\.sh init/) });
+    expect(fleet(["init"]).code).toBe(0);
+    const added = fleet(["add", "ana"]);
+    expect(added.code).toBe(0);
+
+    const env = copyEnv("ana");
+    const code = /ROLO_SETUP_TOKEN=([a-z0-9]{12})\n/.exec(env)?.[1];
+    expect(code).toBeTruthy();
+    expect(env).toContain("ROLO_HOSTED=1\n");
+    expect(env).toContain("ROLO_ALLOWED_ORIGINS=ana.rolo.example\n");
+    expect(env).toContain("GOOGLE_CLIENT_ID=client-id.apps.example\n");
+    // Readable by its owner only: it holds the setup code and the client secret.
+    expect(fs.statSync(path.join(root, "copies", "ana", "copy.env")).mode & 0o077).toBe(0);
+    expect(fs.existsSync(path.join(root, "copies", "ana", "data"))).toBe(true);
+
+    const run = calls().find((c) => c.startsWith("run ") && c.includes("--name rolo-ana"))!;
+    expect(run).toContain(`-v ${root}/copies/ana/data:/app/data`);
+    expect(run).toContain("--network rolo-fleet");
+    expect(run).toContain("--memory 512m");
+    expect(run).toMatch(/rolo-fleet:current$/);
+    // No port of its own on the server, and no secret on the command line.
+    expect(run).not.toMatch(/ -p /);
+    expect(run).not.toContain("GOCSPX");
+    expect(run).not.toContain(code!);
+
+    expect(caddyfile()).toContain("ana.rolo.example {\n");
+    expect(caddyfile()).toContain("reverse_proxy rolo-ana:3000");
+    expect(calls().at(-1)).toBe("exec rolo-fleet-proxy caddy reload --config /etc/caddy/Caddyfile");
+
+    // What the operator is told to pass on, and to do at Google.
+    expect(added.out).toContain("Address:     https://ana.rolo.example");
+    expect(added.out).toContain(`Setup code:  ${code}`);
+    expect(added.out).toContain("https://ana.rolo.example/api/google/callback");
+  });
+
+  it("gives every copy its own code and refuses a name that is taken or cannot be an address", () => {
+    fleet(["init"]);
+    fleet(["add", "ana"]);
+    fleet(["add", "ben-hart"]);
+    const code = (n: string) => /ROLO_SETUP_TOKEN=(.+)/.exec(copyEnv(n))![1];
+    expect(code("ana")).not.toBe(code("ben-hart"));
+    expect(fleet(["add", "ana"])).toMatchObject({ code: 1, out: expect.stringMatching(/already a copy called 'ana'/) });
+    for (const bad of ["Ana", "a", "9lives", "www", "admin", "x--y", "../etc", "ana.ben", "ana ben", ""]) {
+      const res = fleet(["add", bad]);
+      expect(res.code, bad).not.toBe(0);
+    }
+    expect(fs.readdirSync(path.join(root, "copies")).sort()).toEqual(["ana", "ben-hart"]);
+  });
+
+  it("says so when a copy does not come up, instead of handing out its address", () => {
+    fleet(["init"]);
+    fs.writeFileSync(path.join(state, "unhealthy"), "ana:current\n");
+    const res = fleet(["add", "ana"]);
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/did not come up/);
+    expect(res.out).not.toMatch(/Setup code/);
+  });
+});
+
+describe("upgrading", () => {
+  beforeEach(() => {
+    fleet(["init"]);
+    for (const name of ["ana", "ben", "cara"]) {
+      fleet(["add", name]);
+      fs.writeFileSync(path.join(root, "copies", name, "data", "rolo.db"), `database of ${name}`);
+    }
+  });
+
+  it("goes one copy at a time and only then makes the new version the one in use", () => {
+    const res = fleet(["upgrade"]);
+    expect(res).toMatchObject({ code: 0, out: expect.stringMatching(/Upgraded 3\./) });
+    expect(["ana", "ben", "cara"].map(running)).toEqual(["next", "next", "next"]);
+    expect(calls().at(-1)).toBe("tag rolo-fleet:next rolo-fleet:current");
+    // Each database was copied aside while its copy was stopped.
+    for (const name of ["ana", "ben", "cara"]) {
+      const kept = fs.readdirSync(path.join(root, "copies", name, "data", "backups"));
+      expect(kept).toHaveLength(1);
+      expect(fs.readFileSync(path.join(root, "copies", name, "data", "backups", kept[0]), "utf8")).toBe(`database of ${name}`);
+    }
+  });
+
+  it("stops at the first copy that does not come up, puts that one back, and leaves the rest alone", () => {
+    fs.writeFileSync(path.join(state, "unhealthy"), "ben:next\n");
+    const res = fleet(["upgrade"]);
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/back on the old version and answering/);
+    expect(res.out).toMatch(/stopped at 'ben' after upgrading 1/);
+    expect(["ana", "ben", "cara"].map(running)).toEqual(["next", "current", "current"]);
+    // cara was never stopped, and the new image is not what new copies get.
+    expect(calls().some((c) => c === "stop rolo-cara")).toBe(false);
+    expect(calls().some((c) => c.startsWith("tag "))).toBe(false);
+  });
+});
+
+describe("removing and backing up", () => {
+  it("remove stops the copy and sets its data aside — it deletes nothing", () => {
+    fleet(["init"]);
+    fleet(["add", "ana"]);
+    fleet(["add", "ben"]);
+    fs.writeFileSync(path.join(root, "copies", "ana", "data", "rolo.db"), "everything ana has");
+    const res = fleet(["remove", "ana"]);
+    expect(res.code).toBe(0);
+    expect(running("ana")).toBeNull();
+    expect(fs.existsSync(path.join(root, "copies", "ana"))).toBe(false);
+    const aside = fs.readdirSync(path.join(root, "removed"));
+    expect(aside).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root, "removed", aside[0], "data", "rolo.db"), "utf8")).toBe("everything ana has");
+    expect(caddyfile()).not.toContain("ana.rolo.example");
+    expect(caddyfile()).toContain("ben.rolo.example");
+    expect(fleet(["remove", "nobody"])).toMatchObject({ code: 1, out: expect.stringMatching(/no copy called 'nobody'/) });
+  });
+
+  it("backup packs the nightly database files, the attachments and the key — not the database in use", () => {
+    fleet(["init"]);
+    fleet(["add", "ana"]);
+    const data = path.join(root, "copies", "ana", "data");
+    fs.mkdirSync(path.join(data, "backups"));
+    fs.mkdirSync(path.join(data, "attachments"));
+    fs.writeFileSync(path.join(data, "backups", "rolo-20261209.db"), "last night");
+    fs.writeFileSync(path.join(data, "attachments", "note.pdf"), "a file");
+    fs.writeFileSync(path.join(data, "secret.key"), "the key");
+    fs.writeFileSync(path.join(data, "rolo.db"), "in use");
+    expect(fleet(["backup"]).code).toBe(0);
+    const packs = fs.readdirSync(path.join(root, "backups"));
+    expect(packs).toHaveLength(1);
+    const listing = spawnSync("tar", ["-tzf", path.join(root, "backups", packs[0])], { encoding: "utf8" }).stdout;
+    expect(listing).toContain("backups/rolo-20261209.db");
+    expect(listing).toContain("attachments/note.pdf");
+    expect(listing).toContain("secret.key");
+    expect(listing).not.toContain("rolo.db\n");
+    expect(fs.statSync(path.join(root, "backups", packs[0])).mode & 0o077).toBe(0);
+  });
+});
+
+describe("the front door", () => {
+  it("can run without certificates for a trial on one machine, and refuses to run without a domain", () => {
+    fleet(["init"], { FLEET_TLS: "off" });
+    fleet(["add", "ana"], { FLEET_TLS: "off" });
+    expect(caddyfile()).toContain("http://ana.rolo.example {");
+    expect(fleet(["list"], { FLEET_DOMAIN: "" })).toMatchObject({ code: 1, out: expect.stringMatching(/FLEET_DOMAIN is not set/) });
+    const list = fleet(["list"]);
+    expect(list.out).toMatch(/ana\s+ana\.rolo\.example\s+running\s+ok/);
+  });
+});

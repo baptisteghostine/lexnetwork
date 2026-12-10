@@ -8,10 +8,13 @@
 // Everything is read from the environment each time, defaults to "not
 // hosted", and changes nothing for a copy started without the variables.
 
+/** The environment, or a stand-in for it. */
+type Env = Record<string, string | undefined>;
+
 const truthy = (v: string | undefined) => /^(1|true|yes|on)$/i.test((v ?? "").trim());
 
 /** Is this copy run for its user by someone else? */
-export function isHosted(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isHosted(env: Env = process.env): boolean {
   return truthy(env.ROLO_HOSTED);
 }
 
@@ -21,7 +24,7 @@ export function isHosted(env: NodeJS.ProcessEnv = process.env): boolean {
  * client pasted into Settings is not consulted.
  */
 export function operatorGoogleCreds(
-  env: NodeJS.ProcessEnv = process.env
+  env: Env = process.env
 ): { clientId: string; clientSecret: string } | null {
   const clientId = (env.GOOGLE_CLIENT_ID ?? "").trim();
   const clientSecret = (env.GOOGLE_CLIENT_SECRET ?? "").trim();

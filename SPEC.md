@@ -1327,6 +1327,95 @@ in the commit that made it.
 
 ---
 
+## 19. Rolo for other people: one copy each (owner decisions 2026-12-10)
+
+Other people do not get accounts in the owner's Rolo. Each gets **a copy
+of their own** — one container, one data folder, one address — and the
+app inside stays what §1–§18 describe: one person, one password. Why, and
+what was weighed against it, is in PLAN.md ("Going multi-user"). The
+first people are ten the owner knows, by invitation.
+
+### What a copy is
+
+- A container started from the same image as the owner's, with a data
+  folder nobody else's container can see, and no port of its own on the
+  server: it is reachable only through the proxy in front, at
+  `<name>.<domain>`.
+- Its own `secret.key` (generated in its data folder on first start), so
+  one copy's stored tokens cannot be opened with another's key.
+- Started with a **setup code** (`ROLO_SETUP_TOKEN`) that the operator
+  passes to the person; the first screen asks for it before letting
+  anyone choose the password.
+
+### What is different inside a hosted copy
+
+Switched by the environment, off unless set (`lib/hosted.ts`):
+
+- `ROLO_HOSTED=1` — the copy is run for its user by someone else.
+  - Settings → Integrations shows Google and the map. The LinkedIn
+    cards (the browser extension, the Member Data Portability API) are
+    not shown and no extension token is created: the extension breaks
+    LinkedIn's terms, a risk the owner accepted for their own account
+    only. The LinkedIn **export file** import is unchanged.
+  - The public map-lookup service is never called (`geocodeEnabled()` is
+    false whatever the setting says): its policy allows about one
+    request a second for an application, all users together.
+  - The AI page says the in-app AI is not part of this version, instead
+    of listing environment variables. No AI key is given to a hosted
+    copy, so §11's features are off; the review queue stays, because a
+    person's own Claude can still suggest tags through the connector.
+- `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` — the one Google client
+  the operator registered. With both set, "Connect Google" needs nothing
+  from the user, a client saved in Settings is not consulted, and the
+  card explains the three screens Google will show — including "Google
+  hasn't verified this app", expected until Google has reviewed the app
+  (at most 100 people may connect before then).
+- Everything else — the Claude connector, WhatsApp by export file,
+  outreach, imports, export — works per copy as it does for the owner.
+
+### Health
+
+`GET /api/health` answers without sign-in: `{ ok, migrations, database }`,
+200 when the copy can serve and 503 when the database cannot be reached
+or a migration failed at start. Nothing about the user or their data is
+in the answer. It exists so that whoever runs the copy can tell a broken
+one from a working one without reading its log.
+
+### Running the copies (`fleet/fleet.sh`)
+
+A script on the server, run by the operator. There is no sign-up page:
+for ten invited people, the operator creating each copy *is* the
+invitation.
+
+- `init` builds the image and starts the proxy. `add <name>` creates the
+  data folder, the setup code and the container, waits until the copy
+  answers healthy, adds its address to the proxy, and prints the address
+  and code to pass on — and the redirect address to add at Google.
+- A name is 2–31 lower-case letters, digits or hyphens, starting with a
+  letter; a few that could be mistaken for the service itself are kept
+  back.
+- `upgrade` builds the new image, then takes the copies **one at a
+  time**: stop, copy the database file aside, start on the new image,
+  wait for healthy. The first copy that does not come up is put back on
+  the old image and the run stops; the copies after it are not touched.
+  Only when every copy is up does the new image become the one new
+  copies use.
+- `backup` packs, per copy, the nightly database backups the app writes,
+  its attachments and its `secret.key`. The database file in use is left
+  out: copied while open it may not be whole.
+- `remove <name>` stops the copy and **moves** its data to a `removed`
+  folder. The script never deletes a person's data; that is done by
+  hand, after they have had the chance to export.
+
+### Not built
+
+A sign-up page, payment, Google's review of the app, a sending mail
+service for the morning email (a hosted copy has no mail server, so the
+digest is simply not scheduled), per-visitor login throttling (audit
+S4), and moving the owner's own Rolo onto the same machinery.
+
+---
+
 ## Decisions (resolved with owner, 2026-08-12)
 
 1. **"What counts for touch"** (§3): CONFIRMED — inbound-only email does not reset the cadence clock; only outbound emails, meetings, LinkedIn messages, manual logs, and counting notes do.

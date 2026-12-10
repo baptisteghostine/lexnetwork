@@ -60,6 +60,7 @@ tests/              # Vitest unit tests, mirroring src/lib structure
 tests/fixtures/     # real-shaped sample files (CSV, vCard, LinkedIn ZIP contents)
 e2e/                # Playwright specs
 collector/          # runs on the owner's Windows laptop, not the server (SPEC §15); plain .mjs, no build step
+fleet/              # runs on the server that hosts other people's copies (SPEC §19); one bash script, no build step
 data/               # SQLite file, attachments/, backups/ — gitignored
 ```
 
@@ -181,6 +182,17 @@ Path 3 was added on the owner's explicit instruction — requested once before P
 - **An unproven guess is evidence of nothing**, and a bounce is a fact about an email as well as an address: the email stops counting as sent (`meta.bounced`), in the stage rule and the keep-in-touch clock alike. Marking the wrong email says a delivered message never arrived — keep `recordBounce`'s choice narrow (unanswered, not addressed elsewhere, newer than the last marked for that address, the subject when the person has several addresses), and when it cannot be sure, mark none.
 - **What the owner approved, an agent does not take back alone.** An undo of an `alwaysReview` call is queued like the call was.
 - **The extension reads; the server decides.** Career sections arrive as lines of text from the page the owner opened, on the owner's click, with zero extra LinkedIn requests (the §9c terms). Parsing lives in `lib/linkedin/profile-sections.ts`. Captured roles are added and filled in, never deleted, and never change `contacts.title` or `contacts.company`.
+
+**Rolo for other people** (owner decisions 2026-12-10, SPEC §19, PLAN.md "Going multi-user") — the terms it is built under, not preferences:
+
+- **One copy per person; the app stays single-user.** Other people get a container and a data folder each. The non-goals above — multi-user auth, roles, teams, an admin panel — still bind the app: do not add an owner column, an account table, or any query that takes "whose". If a feature seems to need one, stop and tell the owner.
+- **Nothing is shared between copies.** Not the database, not `secret.key`, not `SESSION_SECRET`, not a published port. A copy is reachable only through the proxy in front.
+- **What other people are not offered** (owner, 2026-12-10, "for now"): the LinkedIn browser extension and the in-app AI. The extension's risk was accepted by the owner for their own account, and by nobody else. Do not show either in a hosted copy, and do not give a hosted copy an AI key, without the owner saying so.
+- **Hosted switches come from the environment and default to off** (`lib/hosted.ts`). A copy started without them — the owner's own — behaves exactly as before. The operator's Google client outranks one saved in Settings.
+- **A hosted copy never calls the public map-lookup service.** Its policy is per application, all users together.
+- **The health address says nothing about the user.** `/api/health` is unauthenticated: two booleans' worth, and it stays that way. This is not telemetry and must not become it — nothing counts what a person does.
+- **`fleet/fleet.sh` never deletes a person's data.** `remove` moves it aside. Upgrades go one copy at a time and stop at the first that does not come up.
+- **Google's limits are the owner's to manage, not to work around.** Until Google has reviewed the app at most 100 people may connect and each sees a warning screen; the card says so plainly. No second client, no rotating projects.
 
 **Outbound HTTP** goes through `src/lib/net/fetch.ts` (`outboundFetch`) — a host allowlist enforcing the privacy invariant. Never call `fetch` directly for external hosts; add a host to the allowlist only alongside an owner-configurable integration.
 

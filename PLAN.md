@@ -1785,6 +1785,7 @@ which decides what gets built next.
 
 1. **One copy per person, or accounts inside Rolo?** One copy per
    person (section 1).
+   **Decided 2026-12-10: one copy per person.**
 2. **Who first?** Ten to twenty people you know, by invitation, for a
    month. They will find what five reviews did not.
    **Decided 2026-12-10: ten people the owner knows, by invitation.**
@@ -1792,6 +1793,10 @@ which decides what gets built next.
    Google's review now — it is the longest lead time here and runs in
    parallel with everything else. The beta fits inside the 100-person
    allowance meanwhile.
+   **Decided 2026-12-10: Google connect is offered to the ten, with
+   Google's warning screen. The review is not started; it waits on a
+   name and a domain, and on seeing whether people use the automatic
+   capture.**
 4. **The LinkedIn extension for customers?** No. Export file only.
    **Decided 2026-12-10: no extension for other people, for now.**
 5. **AI for customers?** Off in the beta. Then a paid provider with a
@@ -1810,6 +1815,24 @@ which decides what gets built next.
     server. Merging it deploys it there within minutes. I would use it
     for a day on a copy of your data first; say the word and I will set
     that up, or merge it.
+
+## 5a. Built after those decisions (2026-12-10)
+
+- **In the app** (SPEC §19): a copy can be started "hosted" from its
+  environment — the operator's Google client, no LinkedIn cards, no
+  public map lookup, no AI wording for developers — and answers a health
+  address. Off by default; the owner's own Rolo is unchanged.
+- **`fleet/fleet.sh`**: add, list, upgrade (one at a time), back up and
+  remove a person's copy. For ten invited people the operator creating
+  each copy is the invitation, so there is **no sign-up page** — M2's
+  "front door" is this script for now. It is tested against a stand-in
+  for Docker and has not yet run on a server.
+- **Still to do before the ten**: a first run on the real server (start
+  with a copy for yourself); the Google client and consent screen
+  (DEPLOY.md); deciding where the copies run, since your own Rolo's
+  proxy holds ports 80 and 443 on its machine; an off-machine place for
+  the backups. **Still open from M1**: the lockout rule (S4), a script
+  policy, and the connect "state" tied to the session.
 
 ## 6. What changes in CLAUDE.md if you say yes
 

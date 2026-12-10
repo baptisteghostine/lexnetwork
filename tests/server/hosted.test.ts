@@ -81,10 +81,10 @@ describe("a copy run for someone else", () => {
 
   it("half a client is no client; odd values of the switch are off", async () => {
     const hosted = await import("@/lib/hosted");
-    expect(hosted.operatorGoogleCreds({ GOOGLE_CLIENT_ID: "id" } as NodeJS.ProcessEnv)).toBeNull();
-    expect(hosted.operatorGoogleCreds({ GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "  " } as NodeJS.ProcessEnv)).toBeNull();
-    for (const on of ["1", "true", "YES", " on "]) expect(hosted.isHosted({ ROLO_HOSTED: on } as NodeJS.ProcessEnv)).toBe(true);
-    for (const off of ["", "0", "false", "no", "maybe"]) expect(hosted.isHosted({ ROLO_HOSTED: off } as NodeJS.ProcessEnv)).toBe(false);
+    expect(hosted.operatorGoogleCreds({ GOOGLE_CLIENT_ID: "id" })).toBeNull();
+    expect(hosted.operatorGoogleCreds({ GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "  " })).toBeNull();
+    for (const on of ["1", "true", "YES", " on "]) expect(hosted.isHosted({ ROLO_HOSTED: on })).toBe(true);
+    for (const off of ["", "0", "false", "no", "maybe"]) expect(hosted.isHosted({ ROLO_HOSTED: off })).toBe(false);
   });
 });
 

@@ -9,3 +9,4 @@ playwright-report
 *.md
 !README.md
 .env*
+fleet

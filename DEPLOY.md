@@ -50,6 +50,7 @@ mainstream proxy sends).
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional; the Groq free-tier alternative (key from console.groq.com; model e.g. `openai/gpt-oss-120b`). |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Optional; the Anthropic alternative. When several providers are configured, `AI_PROVIDER=openai\|gemini\|groq\|anthropic` picks (default openai, then gemini, then groq). |
 | `ROLO_SETUP_TOKEN` | Optional. A code the first-run screen asks for before anyone can choose the password. Without it, a fresh instance belongs to whoever opens its address first — fine on your own machine, not on a public address. Not needed once the password exists. |
+| `ROLO_HOSTED`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for copies run for other people ("Running Rolo for other people" below); `fleet/fleet.sh` sets them. Leave unset on your own Rolo. |
 | `ROLO_PORT` | Host port for docker compose (default 3000). |
 
 ## Windows (Docker Desktop)
@@ -224,6 +225,85 @@ password — so afterwards: start Rolo, choose a password on the first
 screen, and reconnect Google in Settings. `secret.key` is not in an
 export either; stored Google tokens encrypted with the old key are
 unreadable on the new machine, which is why Google is reconnected.
+
+## Running Rolo for other people
+
+Each person gets a copy of their own — a container and a data folder —
+at `<name>.<your domain>` (SPEC §19). One script does it:
+`fleet/fleet.sh`. It has been tested against a stand-in for Docker, not
+yet on a real server: do the first `init` and `add` with yourself as the
+person, and read what it prints.
+
+### Once
+
+1. **A server and a name.** A machine with Docker, ports 80 and 443
+   free, and a domain whose every sub-name points at it. With DuckDNS
+   that is already true: `anything.yourname.duckdns.org` resolves to the
+   same machine as `yourname.duckdns.org`.
+   Ports 80 and 443 can have only one owner. If your own Rolo's proxy is
+   on this machine it already holds them — use a second small server for
+   other people's copies (which also keeps their data and yours on
+   different disks).
+2. **Settings.** `cp fleet/fleet.env.example fleet/fleet.env` and fill in
+   `FLEET_DOMAIN`. The file is ignored by git and holds the Google
+   client secret: keep it readable by you only (`chmod 600`).
+3. **Google** (skip to run copies without Google connect). In Google
+   Cloud Console — the menu names move, the things do not:
+   - a project; the **Gmail API** and **Google Calendar API** enabled;
+   - the consent screen: audience *External*, your app name and email,
+     and the two permissions `gmail.metadata` and `calendar.readonly`;
+   - an **OAuth client** of type *Web application*; its ID and secret go
+     in `fleet/fleet.env`.
+   While the app's status is *Testing*, only Google addresses you list
+   under *Test users* can connect, and each connection expires after
+   seven days (the person presses Reconnect; nothing is re-read).
+   Publishing the app without Google's review should lift the weekly
+   expiry — I could confirm that only from forum answers, not from
+   Google's own pages, so watch for it. Either way people see a "Google
+   hasn't verified this app" screen, and no more than 100 people in all
+   can connect until Google has reviewed the app.
+4. `fleet/fleet.sh init` — builds the image and starts the front door.
+
+### For each person
+
+```bash
+fleet/fleet.sh add ana
+```
+
+It prints their address and a setup code. Send them both. They open the
+address, type the code, choose a password — from then on it is theirs,
+and you cannot sign in to it. It also prints one address to add at
+Google (Credentials → your client → Authorised redirect URIs), without
+which their "Connect Google" ends in an error page; and reminds you to
+add their Google address under Test users while the app is in Testing.
+
+### Looking after them
+
+```bash
+fleet/fleet.sh list                 # every copy: running? answering?
+git pull && fleet/fleet.sh upgrade  # new version, one copy at a time
+fleet/fleet.sh backup               # pack each copy's backups
+fleet/fleet.sh remove ana           # stop it; the data is set aside, not deleted
+```
+
+- **Upgrades** stop at the first copy that does not come up on the new
+  version, put that one back on the old version, and leave the rest
+  untouched. Each copy's database is copied aside just before the new
+  version opens it (`data/backups/before-upgrade-….db`).
+- **Backups** land in `FLEET_ROOT/backups`, one file per copy per day,
+  kept 14 days. Run it nightly from cron after the app's own 03:00
+  backup, and copy that folder to another machine — a backup on the
+  same disk is not one. Each file holds that person's whole address
+  book: treat it accordingly.
+- **Removing** someone never deletes anything. Their folder moves to
+  `FLEET_ROOT/removed`; delete it by hand when they have had the chance
+  to export (Settings → Backup & export, in their own copy).
+- **Memory.** One copy idles at about 130 MB; each is capped at 512 MB
+  (`FLEET_MEMORY`). Ten fit comfortably in 4 GB.
+
+What a hosted copy does not have: the LinkedIn browser extension, the
+in-app AI, automatic city lookup for the map, and the morning email
+(there is no mail server behind it yet).
 
 ## Connecting Claude (the agent connector)
 

@@ -54,3 +54,6 @@ next-env.d.ts
 # Server-side auto-deploy (scripts/autodeploy.sh)
 autodeploy.log
 .autodeploy.*
+
+# the operator's settings for hosted copies (holds the Google client secret)
+fleet/fleet.env
