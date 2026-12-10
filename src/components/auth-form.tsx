@@ -16,6 +16,8 @@ type Field = {
   /** Anything that is not a password — the setup code — is shown as typed. */
   type?: "password" | "text";
   hint?: string;
+  /** Filled in for the person already — a setup code that came with their link. */
+  defaultValue?: string;
 };
 
 export function AuthForm({
@@ -38,6 +40,7 @@ export function AuthForm({
             name={f.name}
             type={f.type ?? "password"}
             autoFocus={f.autoFocus}
+            defaultValue={f.defaultValue}
             autoComplete={f.autoComplete ?? "current-password"}
             required
           />

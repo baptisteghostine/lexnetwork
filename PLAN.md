@@ -1823,10 +1823,13 @@ which decides what gets built next.
   public map lookup, no AI wording for developers — and answers a health
   address. Off by default; the owner's own Rolo is unchanged.
 - **`fleet/fleet.sh`**: add, list, upgrade (one at a time), back up and
-  remove a person's copy. For ten invited people the operator creating
-  each copy is the invitation, so there is **no sign-up page** — M2's
-  "front door" is this script for now. It is tested against a stand-in
-  for Docker and has not yet run on a server.
+  remove a person's copy. It is tested against a stand-in for Docker and
+  has not yet run on a server.
+- **A sign-up page** (owner request 2026-12-10, after first choosing to
+  do without): `join.<domain>`, by invitation code, capped at 15 copies.
+  The page can only leave a request; a worker on the server checks the
+  invitation and creates the copy (SPEC §19). No email is collected and
+  nothing is sent. This is M2's "front door", without payment.
 - **Still to do before the ten**: a first run on the real server (start
   with a copy for yourself); the Google client and consent screen
   (DEPLOY.md); an off-machine place for the backups. **Decided

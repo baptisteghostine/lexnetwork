@@ -275,7 +275,40 @@ person, and read what it prints.
    can connect until Google has reviewed the app.
 4. `fleet/fleet.sh init` — builds the image and starts the front door.
 
-### For each person
+### The sign-up page
+
+So that people you invite can create their own Rolo without you:
+
+```bash
+sudo fleet/fleet.sh signup-on     # the page, at join.<your domain>
+sudo fleet/fleet.sh invite 10     # ten invitation codes
+```
+
+Send each person one code and the address `https://join.<your domain>`.
+They type the code, choose an address (`ana`), and about half a minute
+later are choosing their password in their own Rolo. A code makes one
+Rolo; `fleet.sh invites` shows which are unused and who used the rest.
+At most 15 copies can exist (`FLEET_MAX_COPIES` in `fleet/fleet.env`).
+
+`signup-on` also installs a small service, `rolo-fleet-worker`, which is
+what actually creates the copies; the page itself can only ask. If
+sign-ups sit on "Setting up your Rolo…", look at
+`systemctl status rolo-fleet-worker` and at
+`/srv/rolo-fleet/signup/worker.log`.
+
+To show a "Get a Rolo of your own" link under your own sign-in form, add
+`ROLO_SIGNUP_URL=https://join.<your domain>` to the `.env` beside
+`docker-compose.yml` and run `docker compose up -d`.
+
+Someone who signs up this way still needs you for one thing if they want
+Google: their redirect address added at Google, and their Google address
+under Test users while the app is in Testing (`fleet.sh add` prints the
+redirect address; for a sign-up it is
+`https://<their name>.<your domain>/api/google/callback`).
+
+`sudo fleet/fleet.sh signup-off` stops the page; codes and copies stay.
+
+### Creating a copy yourself
 
 ```bash
 fleet/fleet.sh add ana

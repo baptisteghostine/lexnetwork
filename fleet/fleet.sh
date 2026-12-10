@@ -24,6 +24,14 @@
 #   fleet.sh remove <name>        stop a copy and set its data aside (never deletes)
 #   fleet.sh proxy                rewrite the Caddyfile and reload it
 #
+# The sign-up page, for people you have given an invitation code:
+#   fleet.sh signup-on            start it, at join.<FLEET_DOMAIN>
+#   fleet.sh invite [n]           make n invitation codes (default 1)
+#   fleet.sh invites              codes not used yet, and who used the others
+#   fleet.sh signup-off           stop it (codes and copies are kept)
+#   fleet.sh worker [--once]      what creates the copies people ask for;
+#                                 signup-on installs it as a service
+#
 # Settings come from fleet/fleet.env (see fleet.env.example) or the
 # environment. This script never deletes a person's data.
 
@@ -54,6 +62,14 @@ MODE="${FLEET_PROXY:-}"
 if [ -z "$MODE" ]; then
   if [ -f "$HOST_CADDYFILE" ]; then MODE="host"; else MODE="container"; fi
 fi
+SIGNUP_DIR="$ROOT/signup"
+SIGNUP_NAME="rolo-fleet-signup"
+SIGNUP_PORT="${FLEET_SIGNUP_PORT:-3090}"
+SIGNUP_IMAGE="${FLEET_SIGNUP_IMAGE:-node:22-bookworm-slim}"
+MAX_COPIES="${FLEET_MAX_COPIES:-15}"
+SYSTEMCTL="${FLEET_SYSTEMCTL:-systemctl}"
+SYSTEMD_DIR="${FLEET_SYSTEMD_DIR:-/etc/systemd/system}"
+WORKER_UNIT="rolo-fleet-worker.service"
 case "$MODE" in host | container) ;; *) printf 'fleet: FLEET_PROXY must be "host" or "container".\n' >&2; exit 1 ;; esac
 HEALTH_TRIES="${FLEET_HEALTH_TRIES:-30}"
 HEALTH_WAIT="${FLEET_HEALTH_WAIT:-2}"
@@ -70,7 +86,7 @@ need_domain() {
 # looks like part of the service itself.
 valid_name() {
   case "$1" in
-    www|admin|api|app|mail|connect|rolo|fleet|proxy|status|help|support) return 1 ;;
+    www|admin|api|app|mail|connect|rolo|fleet|proxy|status|help|support|join|signup) return 1 ;;
   esac
   printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9-]{1,30}$' && ! printf '%s' "$1" | grep -q -- '--'
 }
@@ -174,6 +190,21 @@ write_caddyfile() {
       fi
       say "}"
     done
+    if [ -f "$SIGNUP_DIR/enabled" ]; then
+      say ""
+      say "${scheme}join.$DOMAIN {"
+      say "	encode gzip"
+      # The form is two short fields; nothing larger has any business here.
+      say "	request_body {"
+      say "		max_size 8KB"
+      say "	}"
+      if [ "$MODE" = "host" ]; then
+        say "	reverse_proxy 127.0.0.1:$SIGNUP_PORT"
+      else
+        say "	reverse_proxy $SIGNUP_NAME:$SIGNUP_PORT"
+      fi
+      say "}"
+    fi
   } >"$ROOT/Caddyfile"
   # The server's Caddy runs as its own user and has to be able to read this.
   chmod 644 "$ROOT/Caddyfile"
@@ -337,6 +368,12 @@ cmd_upgrade() {
   # Only now is the new image the one new copies and restarts use.
   "$DOCKER" tag "$IMAGE:next" "$IMAGE:current"
   say "Upgraded $done_count."
+  if [ -f "$SIGNUP_DIR/enabled" ]; then
+    # The sign-up page and its worker run this repository's files too.
+    start_signup
+    "$SYSTEMCTL" restart "$WORKER_UNIT" >/dev/null 2>&1 || true
+    say "Sign-up page restarted on the new version."
+  fi
 }
 
 cmd_backup() {
@@ -386,6 +423,201 @@ cmd_remove() {
   say "Delete that folder yourself once you are sure (they may ask for an export first)."
 }
 
+# ---------- the sign-up page ----------
+#
+# Three parts, kept apart on purpose. The page (signup.mjs) is the only
+# one a stranger can reach, and all it can do is leave a request file. It
+# runs in a container as an ordinary user, with nothing mounted but the
+# two folders it passes notes through. The worker below runs on the
+# server and is the only thing that knows the invitation codes or can
+# create a copy. A request is two short lines that are checked letter by
+# letter before anything is done with them.
+
+start_signup() {
+  need_domain
+  "$DOCKER" stop "$SIGNUP_NAME" >/dev/null 2>&1 || true
+  "$DOCKER" rm "$SIGNUP_NAME" >/dev/null 2>&1 || true
+  local publish=() scheme="https"
+  [ "$TLS" = "off" ] && scheme="http"
+  [ "$MODE" = "host" ] && publish=(-p "127.0.0.1:$SIGNUP_PORT:$SIGNUP_PORT")
+  "$DOCKER" run -d \
+    --name "$SIGNUP_NAME" \
+    --restart unless-stopped \
+    --network "$NETWORK" \
+    --user 1000:1000 \
+    --read-only \
+    --memory 128m \
+    -e "SIGNUP_DOMAIN=$DOMAIN" \
+    -e "SIGNUP_SCHEME=$scheme" \
+    -e "SIGNUP_PORT=$SIGNUP_PORT" \
+    -e "SIGNUP_QUEUE=/queue" \
+    -v "$HERE/signup.mjs:/app/signup.mjs:ro" \
+    -v "$SIGNUP_DIR/requests:/queue/requests" \
+    -v "$SIGNUP_DIR/results:/queue/results:ro" \
+    ${publish[@]+"${publish[@]}"} \
+    "$SIGNUP_IMAGE" node /app/signup.mjs >/dev/null
+}
+
+cmd_signup_on() {
+  need_domain
+  "$DOCKER" network inspect "$NETWORK" >/dev/null 2>&1 || die "run 'fleet.sh init' first."
+  mkdir -p "$SIGNUP_DIR/requests" "$SIGNUP_DIR/results" "$SIGNUP_DIR/invites" "$SIGNUP_DIR/used"
+  # The page may write requests and read answers; the codes are the server's alone.
+  chown 1000:1000 "$SIGNUP_DIR/requests" 2>/dev/null || true
+  chmod 700 "$SIGNUP_DIR/invites" "$SIGNUP_DIR/used"
+  chmod 755 "$SIGNUP_DIR" "$SIGNUP_DIR/results"
+  : >"$SIGNUP_DIR/enabled"
+  start_signup
+
+  mkdir -p "$SYSTEMD_DIR"
+  {
+    say "[Unit]"
+    say "Description=Rolo: creates the copies people ask for on the sign-up page"
+    say "After=docker.service network-online.target"
+    say ""
+    say "[Service]"
+    say "ExecStart=$HERE/fleet.sh worker"
+    say "Restart=always"
+    say "RestartSec=5"
+    say ""
+    say "[Install]"
+    say "WantedBy=multi-user.target"
+  } >"$SYSTEMD_DIR/$WORKER_UNIT"
+  if "$SYSTEMCTL" daemon-reload >/dev/null 2>&1 && "$SYSTEMCTL" enable --now "$WORKER_UNIT" >/dev/null 2>&1; then
+    "$SYSTEMCTL" restart "$WORKER_UNIT" >/dev/null 2>&1 || true
+  else
+    say "Note: could not start the worker as a service. Until it runs, sign-ups will wait. Start it by hand with: fleet.sh worker"
+  fi
+  reload_proxy
+
+  local scheme="https"
+  [ "$TLS" = "off" ] && scheme="http"
+  say "The sign-up page is on: $scheme://join.$DOMAIN"
+  say "Nobody can use it without an invitation code. Make one with: fleet.sh invite"
+  say "At most $MAX_COPIES copies can exist (FLEET_MAX_COPIES)."
+  say "To link to it from your own Rolo's sign-in page, add to the .env beside docker-compose.yml:"
+  say "  ROLO_SIGNUP_URL=$scheme://join.$DOMAIN"
+}
+
+cmd_signup_off() {
+  need_domain
+  rm -f "$SIGNUP_DIR/enabled"
+  "$DOCKER" stop "$SIGNUP_NAME" >/dev/null 2>&1 || true
+  "$DOCKER" rm "$SIGNUP_NAME" >/dev/null 2>&1 || true
+  "$SYSTEMCTL" disable --now "$WORKER_UNIT" >/dev/null 2>&1 || true
+  reload_proxy
+  say "The sign-up page is off. Invitation codes and everyone's copies are kept."
+}
+
+cmd_invite() {
+  need_domain
+  local n="${1:-1}" i=0 code
+  printf '%s' "$n" | grep -Eq '^[0-9]+$' && [ "$n" -ge 1 ] && [ "$n" -le 50 ] || die "usage: fleet.sh invite [how many, 1-50]"
+  mkdir -p "$SIGNUP_DIR/invites" "$SIGNUP_DIR/used"
+  chmod 700 "$SIGNUP_DIR/invites" "$SIGNUP_DIR/used"
+  [ -f "$SIGNUP_DIR/enabled" ] || say "Note: the sign-up page is off — turn it on with: fleet.sh signup-on"
+  say "Each code makes one Rolo. Send one to each person, with the address join.$DOMAIN:"
+  while [ "$i" -lt "$n" ]; do
+    code="$(random_code)"
+    [ "${#code}" -eq 12 ] || die "could not make a code."
+    : >"$SIGNUP_DIR/invites/$code"
+    say "  $code"
+    i=$((i + 1))
+  done
+}
+
+cmd_invites() {
+  need_domain
+  local f
+  say "Not used yet:"
+  for f in "$SIGNUP_DIR/invites"/*; do
+    [ -f "$f" ] && say "  $(basename "$f")"
+  done
+  say "Used:"
+  for f in "$SIGNUP_DIR/used"/*; do
+    [ -f "$f" ] && say "  $(basename "$f")  →  $(head -c 100 "$f" | head -n 1)"
+  done
+  return 0
+}
+
+# Leave the page its answer. Written whole and then named, so the page
+# never reads half of one; readable by the page's user and nobody else.
+answer() { # request id, then lines
+  local id="$1"
+  shift
+  local tmp="$SIGNUP_DIR/results/.new-$id"
+  printf '%s\n' "$@" >"$tmp"
+  chown 1000:1000 "$tmp" 2>/dev/null || true
+  chmod 400 "$tmp"
+  mv "$tmp" "$SIGNUP_DIR/results/$id"
+}
+
+process_queue() {
+  local req="$SIGNUP_DIR/requests" f id code name
+  [ -d "$req" ] || return 0
+  for f in "$req"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    id="$(basename "$f")"
+    # Anything that is not a plain file with a proper id was not written
+    # by the page as it is meant to: it is thrown away unread.
+    if [ -L "$f" ] || [ ! -f "$f" ] || ! printf '%s' "$id" | grep -Eq '^[a-f0-9]{32}$'; then
+      rm -f -- "$f" 2>/dev/null || true
+      continue
+    fi
+    code="$(head -c 200 -- "$f" | sed -n 1p | tr -d '\r')"
+    name="$(head -c 200 -- "$f" | sed -n 2p | tr -d '\r')"
+    rm -f -- "$f"
+
+    # The invitation first: without one, nothing else is even looked at
+    # (so the page cannot be used to find out which addresses are taken).
+    if ! printf '%s' "$code" | grep -Eq '^[a-hjkmnp-z2-9]{12}$' || [ ! -f "$SIGNUP_DIR/invites/$code" ]; then
+      answer "$id" "status=refused" "reason=invite"
+      continue
+    fi
+    if [ "$(copies | wc -l)" -ge "$MAX_COPIES" ]; then
+      answer "$id" "status=refused" "reason=full"
+      continue
+    fi
+    if ! valid_name "$name"; then
+      answer "$id" "status=refused" "reason=name"
+      continue
+    fi
+    if [ -e "$(copy_dir "$name")" ]; then
+      answer "$id" "status=refused" "reason=taken"
+      continue
+    fi
+    if bash "$HERE/fleet.sh" add "$name" >>"$SIGNUP_DIR/worker.log" 2>&1; then
+      local setup
+      setup="$(sed -n 's/^ROLO_SETUP_TOKEN=//p' "$(copy_dir "$name")/copy.env" | head -n 1)"
+      # The code is spent only now that their Rolo exists.
+      printf '%s %s\n' "$name" "$(date -u +%Y-%m-%d)" >"$SIGNUP_DIR/used/$code"
+      rm -f -- "$SIGNUP_DIR/invites/$code"
+      answer "$id" "status=ready" "name=$name" "code=$setup"
+      say "$(date -u +%Y-%m-%dT%H:%M:%SZ) created '$name'" >>"$SIGNUP_DIR/worker.log"
+    else
+      answer "$id" "status=refused" "reason=failed"
+      say "$(date -u +%Y-%m-%dT%H:%M:%SZ) could not create '$name' (see above)" >>"$SIGNUP_DIR/worker.log"
+    fi
+  done
+  # Answers hold a setup code: they are not kept past the hour.
+  find "$SIGNUP_DIR/results" -maxdepth 1 -type f -mmin +60 -delete 2>/dev/null || true
+  find "$req" -maxdepth 1 -type f -name '.new-*' -mmin +10 -delete 2>/dev/null || true
+  return 0
+}
+
+cmd_worker() {
+  need_domain
+  mkdir -p "$SIGNUP_DIR/requests" "$SIGNUP_DIR/results"
+  # One worker at a time: two would create the same copy twice.
+  exec 8>"$SIGNUP_DIR/worker.lock"
+  flock -n 8 || die "a worker is already running."
+  while true; do
+    process_queue
+    [ "${1:-}" = "--once" ] && break
+    sleep 2
+  done
+}
+
 case "${1:-}" in
   init) cmd_init ;;
   add) shift; cmd_add "$@" ;;
@@ -394,8 +626,14 @@ case "${1:-}" in
   backup) cmd_backup ;;
   remove) shift; cmd_remove "$@" ;;
   proxy) reload_proxy; say "Front door updated: $(copies | wc -l | tr -d ' ') copies." ;;
+  signup-on) cmd_signup_on ;;
+  signup-off) cmd_signup_off ;;
+  invite) shift; cmd_invite "$@" ;;
+  invites) cmd_invites ;;
+  worker) shift; cmd_worker "$@" ;;
   *)
     say "usage: fleet.sh init | add <name> | list | upgrade | backup | remove <name> | proxy"
+    say "       fleet.sh signup-on | invite [n] | invites | signup-off | worker [--once]"
     exit 2
     ;;
 esac

@@ -1386,9 +1386,8 @@ one from a working one without reading its log.
 
 ### Running the copies (`fleet/fleet.sh`)
 
-A script on the server, run by the operator. There is no sign-up page:
-for ten invited people, the operator creating each copy *is* the
-invitation.
+A script on the server, run by the operator. A copy is created either by
+the operator (`add`) or by an invited person on the sign-up page below.
 
 - `init` builds the image and sets up the front door: on a server with
   a Caddyfile it adds one `import` line to it (keeping a copy of the
@@ -1413,9 +1412,51 @@ invitation.
   folder. The script never deletes a person's data; that is done by
   hand, after they have had the chance to export.
 
+### The sign-up page (owner request 2026-12-10)
+
+At `join.<domain>`: someone with an **invitation code** chooses an
+address and gets a Rolo of their own, without the operator touching the
+server. It is three parts, kept apart on purpose.
+
+- **The page** (`fleet/signup.mjs`) is the only part a stranger can
+  reach. It shows a form, checks the *shape* of what was typed, and
+  leaves a two-line request file. It runs in a container as an ordinary
+  user with a read-only filesystem and only two folders mounted; it does
+  not know which codes exist, cannot see any copy, and has no access to
+  Docker. It sends no script to the browser.
+- **The worker** (`fleet.sh worker`, a service on the server) reads each
+  request, treats it as hostile — a name is matched letter by letter and
+  never run, links and oddly named files are thrown away unread — and
+  decides: the invitation first (so the page cannot be used to learn
+  which addresses are taken), then the cap on copies
+  (`FLEET_MAX_COPIES`, default 15), then the address. Only it creates a
+  copy.
+- **The answer** is a file only the page's user can read, shown at an
+  address containing the request's own random id, and deleted within the
+  hour: the person's address, their setup code, and a link that carries
+  the code to their copy's first screen, where they choose a password.
+
+Rules:
+
+- An invitation code makes one Rolo and is spent only once that Rolo
+  exists. A refused request — wrong address, a full house, a copy that
+  did not come up — leaves it usable.
+- The invitation is not the key to the copy: the setup code is made
+  separately, per copy.
+- Well-formed tries are rationed (per visitor and overall) and the page
+  stops taking requests when the worker is not keeping up. A mistyped
+  code or address costs nothing.
+- `fleet.sh invite [n]` makes codes; `invites` lists which are unused
+  and who used the rest; `signup-off` stops the page and keeps every
+  code and copy.
+- The owner's own sign-in page links to it when `ROLO_SIGNUP_URL` is set
+  (https only).
+- The page stores nothing about a person: no email address, no name
+  beyond the address they chose.
+
 ### Not built
 
-A sign-up page, payment, Google's review of the app, a sending mail
+Payment, Google's review of the app, a sending mail
 service for the morning email (a hosted copy has no mail server, so the
 digest is simply not scheduled), per-visitor login throttling (audit
 S4), and moving the owner's own Rolo onto the same machinery.

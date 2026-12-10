@@ -30,3 +30,20 @@ export function operatorGoogleCreds(
   const clientSecret = (env.GOOGLE_CLIENT_SECRET ?? "").trim();
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
+
+/**
+ * Where someone with an invitation gets a Rolo of their own (the sign-up
+ * page, SPEC §19) — shown as a link under the sign-in form when set. Only
+ * an https address is accepted: this is printed on the one page a
+ * stranger can see.
+ */
+export function signupUrl(env: Env = process.env): string | null {
+  const raw = (env.ROLO_SIGNUP_URL ?? "").trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}

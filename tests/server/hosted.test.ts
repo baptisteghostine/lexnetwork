@@ -88,6 +88,17 @@ describe("a copy run for someone else", () => {
   });
 });
 
+describe("the link to the sign-up page", () => {
+  it("is shown only for a proper https address", async () => {
+    const { signupUrl } = await import("@/lib/hosted");
+    expect(signupUrl({})).toBeNull();
+    expect(signupUrl({ ROLO_SIGNUP_URL: " https://join.rolo.example " })).toBe("https://join.rolo.example/");
+    for (const bad of ["http://join.rolo.example", "javascript:alert(1)", "join.rolo.example", "https://user:pw@join.rolo.example", "   "]) {
+      expect(signupUrl({ ROLO_SIGNUP_URL: bad }), bad).toBeNull();
+    }
+  });
+});
+
 describe("the health address", () => {
   it("says the copy can serve, with nothing about its user; and says so when the database could not be brought up to date", async () => {
     const { GET } = await import("@/app/api/health/route");

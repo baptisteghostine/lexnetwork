@@ -60,7 +60,7 @@ tests/              # Vitest unit tests, mirroring src/lib structure
 tests/fixtures/     # real-shaped sample files (CSV, vCard, LinkedIn ZIP contents)
 e2e/                # Playwright specs
 collector/          # runs on the owner's Windows laptop, not the server (SPEC §15); plain .mjs, no build step
-fleet/              # runs on the server that hosts other people's copies (SPEC §19); one bash script, no build step
+fleet/              # runs on the server that hosts other people's copies (SPEC §19): fleet.sh, and signup.mjs (the sign-up page); no build step, no dependencies
 data/               # SQLite file, attachments/, backups/ — gitignored
 ```
 
@@ -193,6 +193,8 @@ Path 3 was added on the owner's explicit instruction — requested once before P
 - **A hosted copy never calls the public map-lookup service.** Its policy is per application, all users together.
 - **The health address says nothing about the user.** `/api/health` is unauthenticated: two booleans' worth, and it stays that way. This is not telemetry and must not become it — nothing counts what a person does.
 - **`fleet/fleet.sh` never deletes a person's data.** `remove` moves it aside. Upgrades go one copy at a time and stop at the first that does not come up.
+- **The sign-up page can only ask** (owner request 2026-12-10). `fleet/signup.mjs` is the one part a stranger reaches: it writes a request file and reads an answer, nothing else. Do not give it the invitation codes, a view of any copy, the Docker socket, a database, or a dependency. Only the worker in `fleet.sh` creates a copy, and it treats every request as hostile: validate by pattern, never `eval`, never pass a request's text to a shell. The invitation is checked before anything else, and is spent only when the copy exists.
+- **Sign-up is by invitation and capped.** No open registration, and no raising `FLEET_MAX_COPIES` past what the server holds, without the owner. The page collects nothing about a person but the address they choose.
 - **Google's limits are the owner's to manage, not to work around.** Until Google has reviewed the app at most 100 people may connect and each sees a warning screen; the card says so plainly. No second client, no rotating projects.
 
 **Outbound HTTP** goes through `src/lib/net/fetch.ts` (`outboundFetch`) — a host allowlist enforcing the privacy invariant. Never call `fetch` directly for external hosts; add a host to the allowlist only alongside an owner-configurable integration.
