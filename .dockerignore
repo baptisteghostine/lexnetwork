@@ -9,4 +9,7 @@ playwright-report
 *.md
 !README.md
 .env*
-fleet
+# The operator's settings for other people's copies: holds the Google
+# client secret. (The rest of fleet/ must stay in: a test imports
+# fleet/signup.mjs, and the build type-checks the tests.)
+fleet/fleet.env

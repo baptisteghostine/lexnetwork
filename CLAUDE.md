@@ -108,6 +108,12 @@ data/               # SQLite file, attachments/, backups/ — gitignored
   `next dev` in the same directory, and Playwright starts its own on
   port 3100 — so stop any dev server you have running here before
   `npm run test:e2e`, or the suite times out waiting for its web server.
+- **The Docker build is not `next build` in your checkout.** It
+  type-checks every test, with only what `.dockerignore` leaves in. A
+  folder left out of the image that a test imports breaks the deploy
+  while everything passes locally (it did, 2026-12-10). After touching
+  `.dockerignore` or adding a top-level folder, build from
+  `git archive HEAD` minus the ignored paths before merging.
 - **A fresh instance on a public address** should be started with
   `ROLO_SETUP_TOKEN` set: the first-run screen then asks for that code
   before anyone can choose the password.

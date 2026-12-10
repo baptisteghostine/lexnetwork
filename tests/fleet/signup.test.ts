@@ -178,3 +178,21 @@ describe("the same rules as the server script", () => {
     expect(tidyCode(" AbCd-EfGh 2345\n")).toBe("abcdefgh2345");
   });
 });
+
+// The Docker build type-checks every test, with only what .dockerignore
+// leaves in. Leaving fleet/ out of the image broke the build on the
+// server (2026-12-10): this file imports fleet/signup.mjs.
+describe("the image build can see what the tests import", () => {
+  it(".dockerignore leaves out no folder a test reaches into", () => {
+    const ignored = fs
+      .readFileSync(path.join(__dirname, "../../.dockerignore"), "utf8")
+      .split("\n")
+      .map((l) => l.trim().replace(/\/$/, ""))
+      .filter((l) => l && !l.startsWith("#") && !l.startsWith("!"));
+    for (const folder of ["fleet", "collector", "extension", "scripts", "src", "tests", "e2e"]) {
+      expect(ignored, folder).not.toContain(folder);
+    }
+    // The one file in fleet/ that must never be in an image.
+    expect(ignored).toContain("fleet/fleet.env");
+  });
+});
