@@ -53,6 +53,7 @@ src/
     outreach/       #   outreach: the derived stage rule, compose links, address formats (pure)
     linkedin/       #   capture, enrichment and profile-section parsing (pure)
     whatsapp/       #   per-person WhatsApp: identity, export parser, day rows, retention rule
+    changes/        #   which detected job changes stay a reason to reach out (pure)
   jobs/             # job definitions + the scheduler loop
   server/           # server actions and route-handler helpers (thin; logic lives in lib/)
     agent/          #   agent connector: grant store, tools, MCP handler, HTTP handlers
@@ -144,6 +145,7 @@ Path 3 was added on the owner's explicit instruction — requested once before P
 - **Browser presentation (owner-amended 2026-08-20).** Originally: "no impersonating a specific browser build; the client identifies itself honestly." That honest User-Agent was declined by Voyager (which only answers its own web client), so the feature never worked. The owner reversed this specific clause — with the account-restriction risk restated and explicitly accepted — so the sync now presents as the LinkedIn web app (fixed Chrome UA + `x-li-*` headers). The rest of the no-evasion terms **still stand and must not be relaxed**: no fingerprint *randomisation* (one stable signature only), no proxy rotation, no CAPTCHA/challenge solving. On refusal the sync still fails loud and stops — it does not escalate to get around a block.
 - **Polite pacing.** Serial requests, a real delay between pages, a hard page cap. Burst traffic is both rude and the thing that actually gets accounts flagged.
 - **Fail loud, never silent.** A zero-connection result is an error, not a successful no-op — it means the response shape drifted or the session died. Imports only ever add or update; a contact is never deleted because it stopped appearing.
+- **Whole profiles, one request per person (owner request 2026-12-18, SPEC §9d).** The per-profile trickle the owner accepted for locations now asks for the whole profile — roles with what the person wrote under each, schools, About — so that a search can find a team named only under a role. Still one request per person, under the same daily cap, delay and rolling budget; do not add a second request per person, raise the default cap, or shorten the delay. The requests that return a whole profile are named by the server (`FULL_PROFILE_REQUESTS`) and the extension asks only linkedin.com, only for a path under `/voyager/api/`; never let the server hand it a full URL, another host, or a method other than GET. A request LinkedIn refuses ends the run and is not sent again — a list of candidates is not permission to try the next one after a refusal. A response is stamped as "career read" only when it carried career sections; a failed read keeps what the response was made of (record types and key names), never what it said.
 - **Never log the session.** `li_at`/`JSESSIONID` are bearer credentials: encrypted at rest via the token box (`lib/crypto`), and anything bound for a log, `jobs.last_error`, or a sync-run report goes through `scrubSecrets` first.
 
 **Agent connector** (owner decisions 2026-11-19, SPEC §14, PLAN.md Phases 13–18) — the terms it is built under, not preferences:
@@ -202,6 +204,12 @@ Path 3 was added on the owner's explicit instruction — requested once before P
 - **The sign-up page can only ask** (owner request 2026-12-10). `fleet/signup.mjs` is the one part a stranger reaches: it writes a request file and reads an answer, nothing else. Do not give it the invitation codes, a view of any copy, the Docker socket, a database, or a dependency. Only the worker in `fleet.sh` creates a copy, and it treats every request as hostile: validate by pattern, never `eval`, never pass a request's text to a shell. The invitation is checked before anything else, and is spent only when the copy exists.
 - **Sign-up is by invitation and capped.** No open registration, and no raising `FLEET_MAX_COPIES` past what the server holds, without the owner. The page collects nothing about a person but the address they choose.
 - **Google's limits are the owner's to manage, not to work around.** Until Google has reviewed the app at most 100 people may connect and each sees a warning screen; the card says so plainly. No second client, no rotating projects.
+
+**Job changes and employers** (owner request 2026-12-18, SPEC §5 and §9g) — the terms they are built under, not preferences:
+
+- **The same firm reworded is not a move.** Company texts are compared by house (`sameHouse`); do not add a change path that compares raw strings.
+- **Clearing is dismissing, and only for the three stated reasons** — reworded, a headline-run title, past the 60-day shelf life. The row always stays on the timeline. The fold for people the owner has never been in touch with hides; it never dismisses.
+- **An employer is corrected without asking only when both halves of one headline say so** (title and company written by the same headline run). Everything less certain — two runs, an export-file title, a mere mention, a profile that disagrees — is listed under "Employers to check" for the owner's click. Do not widen the automatic case, do not ask a model which firm a headline means, and never question a company the owner set.
 
 **Outbound HTTP** goes through `src/lib/net/fetch.ts` (`outboundFetch`) — a host allowlist enforcing the privacy invariant. Never call `fetch` directly for external hosts; add a host to the allowlist only alongside an owner-configurable integration.
 

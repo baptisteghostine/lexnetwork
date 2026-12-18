@@ -874,13 +874,92 @@ the owner; see that section before revisiting them.
     is the agent's word; a second `start_run` closes one that is open.
   - **Known stubs:** none.
 
-**Next: the owner's part, then a week of watching.** Tick "Allow
+- 🟡 **December round: the job-change pile, and whole profiles**
+  (2026-12-18, owner request; SPEC §5, §9d, §9g, §14; migration 0024:
+  `contacts.career_checked_at`; no new dependency; extension 0.5.0).
+  - **The pile on Today (567 open cards).** Three kinds of card were
+    never news and are now cleared by a sweep at boot and on the
+    scheduler — dismissed like the owner's own click, the row staying on
+    the timeline: the same firm reworded ("Dawn Capital" → "Dawn Capital
+    & Founder of AI Engine"), a headline compared against a job title
+    from before the headline rule, and any move older than 60 days.
+    Reworded firms no longer become change rows at all (`sameHouse` in
+    the import planner). What is left is shown outright only for people
+    the owner knows or firms they follow (a tier, or a firm a live
+    campaign reaches); the rest of the network is folded one click away
+    and stays out of the email, the digest and `get_today`. How many
+    cards that leaves on the owner's data is not known from here — the
+    sweep logs its counts at the first boot and keeps a tally.
+  - **Why a search for "Technology, Media" found nobody.** Role
+    descriptions and About only ever arrived on the owner's click on an
+    open profile, last used in October; and `careerContains` did not
+    search the headline, so someone with no experience rows was
+    invisible to it. Now the per-profile trickle that filled in
+    locations asks for the whole profile — one request per person, same
+    cap (100/day), same 4 s, same rolling budget — and the server reads
+    roles with their descriptions, schools, About and the place out of
+    the raw answer (`lib/linkedin/voyager-profile.ts`). Order: people in
+    play, then followed firms (plain titles first), then movers, then
+    the rest; a detected move puts a read profile back in the queue.
+    About 25 days for the ~2,470 LinkedIn contacts.
+  - **Search:** `careerContains` covers headline, role titles, role
+    descriptions and About, and each match says where it was found with
+    the words around it; `rolo_overview` says how many profiles have
+    been read.
+  - **Employers:** a headline was split at its last "at", which filed
+    "TMT M&A @ Lazard | … @ Imperial College London" under Imperial and
+    made "Goldman Sachs | INSEAD MBA | CFA" a company. The split now
+    reads part by part; one pass at boot corrects what is stored where
+    title and company are the two halves of one headline (old value on
+    the timeline, no card); the unclear ones are listed on Outreach →
+    Firms as "Employers to check" with *Works at X* / *Keep as is*.
+  - **Designed for not being testable against LinkedIn.** The sandbox
+    cannot reach it, so: the server names the requests to try (a retired
+    one is fixed by a deploy), the extension remembers which worked,
+    a response says whether it carries career sections before anything
+    is trusted or stamped, an unreadable one leaves its shape (types and
+    key names, no values) as a failed run, and when no request works
+    the run says so and keeps filling in places exactly as 0.4 did. A
+    refused request stops the run and is never sent again.
+  - **Found by my own review before the summary:** a stored title is
+    kept from the first headline seen while the company follows every
+    later one, so "both from a headline" was not enough to correct an
+    employer — it could have put someone back at a firm they had left.
+    The automatic case now requires the same run; a test holds it.
+  - **Verified:** `npm run check` clean with 1,403 unit tests (1,336
+    before); Playwright 47 of 47 (4 new: the extension's worker and page
+    script as shipped, in a real browser against a stand-in for
+    LinkedIn — the working request found and remembered, no working
+    request, a refused request — and the Firms page section); `next
+    build` succeeds.
+  - **Not verifiable here:** everything about LinkedIn's real answers —
+    which of the three requests still returns a whole profile, and
+    whether its records are shaped as the fixtures assume (they were
+    written by hand from how the responses are publicly described).
+    Whether asking for a whole profile registers with the person as a
+    profile view is also not known from here. The owner's first run is
+    the check, and its result line says which case it was.
+  - **Not done:** the numbers the owner asked for — how many contacts
+    gained data, and "TMT" found only in a role description on their own
+    data — need the trickle to have run; the search itself is shown
+    working in the database and browser tests. Duplicates were not
+    touched (`/duplicates` as before). No firm has a tier on the live
+    instance yet, so "tiered firms first" currently means the firms the
+    one live campaign reaches, until tiers are approved.
+  - **Known stubs:** none.
+
+**Next: the owner's part.** Merge, reload the extension (0.5.0), press
+*Fill in profiles* once and read the result line; then tick the daily
+box. Approve firm tiers so the queue and Today follow them. After a
+week: how many profiles were read, and what "TMT" finds.
+
+**Earlier — the owner's part, then a week of watching.** Tick "Allow
 scheduled runs" in Settings → Claude connector, create the scheduled
 task in Claude (weekdays, morning and late afternoon; Gmail and Rolo
 connectors; Rolo's tools on "Always allow"; the instructions pasted from
 Settings), and read the activity page for a week before trusting it.
-After that the candidates are: the job-change pile on Today (530 open —
-noise, not signal), email coverage for outreach (47 of 3,169 contacts
+After that the candidates are: ~~the job-change pile on Today~~ (done
+2026-12-18, above), email coverage for outreach (47 of 3,169 contacts
 have an address), and the iPhone-backup WhatsApp probe whenever the
 backup exists.
 
