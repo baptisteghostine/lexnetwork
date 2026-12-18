@@ -7,6 +7,7 @@ import { contactChanges, contactFieldSources, contacts, workHistory } from "@/db
 import { normalizeForChange, sameHouse } from "@/lib/imports/linkedin-plan";
 import { readEmployer, type EmployerReading } from "@/lib/linkedin/employer";
 import { sameEmployer } from "@/lib/linkedin/profile-sections";
+import { isSideRole } from "@/lib/linkedin/voyager";
 import { getSetting, setSetting } from "@/lib/settings";
 import { trackedFirms } from "@/server/tracked-firms";
 
@@ -65,16 +66,17 @@ export function employerFindings(): EmployerFinding[] {
   const firms = trackedFirms().names.map((name) => ({ name }));
   // The one job each person's own profile says they hold now, where it
   // says exactly one (SPEC §9d): better evidence than any headline.
+  // Board seats and the like are held beside a job and are not counted.
   const currentRole = new Map<number, string>();
-  for (const r of rawDb
-    .prepare(
-      `SELECT contact_id AS id, MIN(company) AS company FROM work_history
-        WHERE is_current = 1 AND source = 'linkedin_profile'
-        GROUP BY contact_id HAVING COUNT(*) = 1`
-    )
-    .all() as { id: number; company: string }[]) {
-    currentRole.set(r.id, r.company);
+  const jobs = new Map<number, string[]>();
+  for (const r of rawDb.prepare(`SELECT contact_id AS id, company, title FROM work_history WHERE is_current = 1 AND source = 'linkedin_profile'`).all() as {
+    id: number;
+    company: string;
+    title: string | null;
+  }[]) {
+    if (!isSideRole(r.title)) jobs.set(r.id, [...(jobs.get(r.id) ?? []), r.company]);
   }
+  for (const [id, companies] of jobs) if (companies.length === 1) currentRole.set(id, companies[0]);
   const out: EmployerFinding[] = [];
   for (const r of rows) {
     const reading = readEmployer(

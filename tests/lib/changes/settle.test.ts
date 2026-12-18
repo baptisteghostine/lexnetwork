@@ -131,10 +131,15 @@ describe("planConnection — the same firm reworded is not a move", () => {
     expect(plan.writes).toEqual([{ field: "company", value: "Lazard" }]);
     expect(plan.reread).toBe(true);
     // …but leaves it, for the owner, when the headline names two firms they could be at.
-    const two = planConnection({ ...row("Lazard"), headline: "Analyst at Lazard | Board member at Charity X" }, stored("Charity X"));
+    const two = planConnection({ ...row("Lazard"), headline: "Analyst at Lazard | Founder at Sidecar Labs" }, stored("Sidecar Labs"));
     expect(two.writes).toEqual([]);
     expect(two.changes).toEqual([]);
     expect(two.reread).toBeUndefined();
+    // A board seat the old reader took for the employer is corrected like any other misreading.
+    const seat = planConnection({ ...row("Index Ventures"), headline: "Partner at Index Ventures | Board Observer at Acme" }, stored("Acme"));
+    expect(seat.writes).toEqual([{ field: "company", value: "Index Ventures" }]);
+    expect(seat.changes).toEqual([]);
+    expect(seat.reread).toBe(true);
     // …and what the owner typed is not rewritten by it.
     expect(planConnection({ ...row("Lazard"), headline }, stored("Imperial College London", "user")).writes).toEqual([]);
   });

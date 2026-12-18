@@ -170,6 +170,21 @@ const STUDY_ROLE =
 /** …or by where it is. */
 const SCHOOL = /\b(university|universit[ée]|universit[aä]t|college|school|institute|academy|polytechnique|insead|lbs|lse|hec|essec|escp|epfl|ethz?|bocconi|wharton|ucl|sciences po)\b/i;
 
+/**
+ * Roles held alongside a job (owner, 2026-12-18): an investor who sits on
+ * a company's board as an observer does not work there. A firm named
+ * only this way is never read as the employer.
+ */
+const SIDE_ROLE =
+  /\b(board\s+(observer|member|director|advis[eo]r|seat)|member of the board|board of directors|non[-\s]?exec(utive)?(\s+director)?|ned|advisory board|trustee|mentor|volunteer|angel(\s+investor)?|ambassador|limited partner)\b/i;
+/** Roles that are sometimes the job and sometimes beside it: they stand back when another firm is named, and count when alone. */
+const SECONDARY_ROLE = /\b(advis[eo]r|advising|venture partner|scout|fellow|lecturer)\b/i;
+
+/** Whether a role's title says it is held beside a job rather than being one: a board seat, an observer, a trustee, a mentor. */
+export function isSideRole(title: string | null | undefined): boolean {
+  return title !== null && title !== undefined && SIDE_ROLE.test(title);
+}
+
 export type HeadlineReading = {
   title: string | null;
   company: string | null;
@@ -182,7 +197,7 @@ export type HeadlineReading = {
   certain: boolean;
 };
 
-type Candidate = { role: string; company: string; cut: number; kind: "current" | "study" | "past" | "unlikely" };
+type Candidate = { role: string; company: string; cut: number; kind: "current" | "secondary" | "study" | "side" | "past" | "unlikely" };
 
 /**
  * Reads "Senior Engineer at Acme" as title + company. Deliberately
@@ -194,9 +209,10 @@ type Candidate = { role: string; company: string; cut: number; kind: "current" |
  * "… at Firm" is a candidate (within a part the last "at" wins: "VP at
  * Foo at Bar" is at Bar). With one candidate, that is the employer —
  * unless it says the role is over. With several, the parts about a past
- * role ("Ex-Analyst at Goldman Sachs"), about studying ("MSc student at
- * LBS", "… at Imperial College London") or that are not a firm at all
- * ("Good at numbers") stand back, and the first that is left wins: in
+ * role ("Ex-Analyst at Goldman Sachs"), a seat held beside a job ("Board
+ * Observer at Acme"), studying ("MSc student at LBS", "… at Imperial
+ * College London") or that are not a firm at all ("Good at numbers")
+ * stand back, and the first that is left wins: in
  * "TMT M&A @ Lazard | Economics @ Imperial College London" the job is at
  * Lazard; in "MSc student at LBS | Incoming Analyst at Goldman Sachs" it
  * is at Goldman Sachs. Until 2026-12-18 the last "at" of the whole
@@ -221,24 +237,31 @@ export function readHeadline(headline: string | null): HeadlineReading {
     if (!role || !company || LEFT_ROLE.test(role)) continue;
     const kind: Candidate["kind"] = PAST_ROLE.test(role)
       ? "past"
-      : STUDY_ROLE.test(role) || SCHOOL.test(company)
-        ? "study"
-        : /^\p{Ll}/u.test(company)
-          ? "unlikely"
-          : "current";
+      : SIDE_ROLE.test(role)
+        ? "side"
+        : STUDY_ROLE.test(role) || SCHOOL.test(company)
+          ? "study"
+          : SECONDARY_ROLE.test(role)
+            ? "secondary"
+            : /^\p{Ll}/u.test(company)
+              ? "unlikely"
+              : "current";
     candidates.push({ role, company, cut: at + match.index, kind });
   }
   const whole: HeadlineReading = { title: trimmed, company: null, certain: true };
   if (candidates.length === 0) return whole;
   const chosen = (c: Candidate, certain: boolean): HeadlineReading => ({ title: trimmed.slice(0, c.cut).trim() || null, company: c.company, certain });
-  // One firm named: it is the employer, however the role is worded.
-  if (candidates.length === 1) return chosen(candidates[0], true);
+  // One firm named: it is the employer, however the role is worded —
+  // unless the role is a seat on its board, which is not a job there.
+  if (candidates.length === 1) return candidates[0].kind === "side" ? whole : chosen(candidates[0], true);
   const key = (c: Candidate) => c.company.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const current = candidates.filter((c) => c.kind === "current");
-  if (current.length > 0) return chosen(current[0], new Set(current.map(key)).size === 1);
-  // Nothing that reads as a job held now: where they study, if anywhere.
-  const study = candidates.find((c) => c.kind === "study");
-  return study ? chosen(study, false) : whole;
+  // A job held now; failing that a role that may be one (an adviser);
+  // failing that where they study. A board seat or a past role, never.
+  for (const kind of ["current", "secondary", "study"] as const) {
+    const of = candidates.filter((c) => c.kind === kind);
+    if (of.length > 0) return chosen(of[0], kind !== "study" && new Set(of.map(key)).size === 1);
+  }
+  return whole;
 }
 
 /** `readHeadline` without the doubt: the title and company a row is given. */

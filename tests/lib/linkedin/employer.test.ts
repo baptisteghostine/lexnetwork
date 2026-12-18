@@ -67,7 +67,14 @@ describe("readEmployer — only the owner can say", () => {
   });
 
   it("asks when the headline names two firms the person could be at", () => {
-    expect(readEmployer(fromHeadline("Analyst at Lazard | Board member", "Charity X"))).toMatchObject({ kind: "check", company: "Lazard" });
+    expect(readEmployer(fromHeadline("Analyst at Lazard | Founder", "Sidecar Labs"))).toMatchObject({ kind: "check", company: "Lazard" });
+  });
+
+  it("moves an investor from the board they sit on to the fund they work at", () => {
+    expect(readEmployer(fromHeadline("Partner at Index Ventures | Board Observer", "Acme"))).toMatchObject({ kind: "fix", company: "Index Ventures" });
+    expect(readEmployer(fromHeadline("Analyst at Lazard | Board member", "Charity X"))).toMatchObject({ kind: "fix", company: "Lazard" });
+    // Read from the board seat alone, there is nothing better to put in its place.
+    expect(readEmployer(fromHeadline("Growth investor | Board Observer", "Acme"))).toBeNull();
   });
 
   it("asks when the title and the company are from two different headlines", () => {

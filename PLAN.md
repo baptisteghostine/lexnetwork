@@ -951,7 +951,15 @@ the owner; see that section before revisiting them.
     no pause at the switch to places; people still held were stamped
     when a run ended on a rate limit. (7) `sameHouse` took "Bain" and
     "Bain Capital" for one firm.
-  - **Verified:** `npm run check` clean with 1,418 unit tests (1,336
+  - **Added on the owner's word, the same day:** a seat on a board is
+    not a job there — an investor who is a board observer at a company
+    works at their fund. Board, observer, non-executive, trustee and
+    mentor roles never name the employer, in a headline or among a
+    profile's current roles; an adviser's stands back when a job is
+    named. Where a headline names a firm only as a board seat nothing is
+    read from it, and a company already stored that way is questioned
+    once the person's profile shows their one real job.
+  - **Verified:** `npm run check` clean with 1,421 unit tests (1,336
     before); Playwright 49 of 49 (6 new: the extension's worker and page
     script as shipped, in a real browser against a stand-in for
     LinkedIn — the working request found and remembered, no request

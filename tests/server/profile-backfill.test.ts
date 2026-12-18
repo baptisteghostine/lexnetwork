@@ -264,9 +264,30 @@ describe("a whole profile", () => {
       action: "profile",
       v: 2,
       publicIdentifier: "two-jobs",
-      payload: profile("two-jobs", { roles: [{ title: "Partner", company: "Fund A", start: [2020, 1] }, { title: "Board Member", company: "Startup B", start: [2021, 1] }] }),
+      payload: profile("two-jobs", { roles: [{ title: "Partner", company: "Fund A", start: [2020, 1] }, { title: "Founder", company: "Startup B", start: [2021, 1] }] }),
     });
     expect(one("SELECT company FROM contacts WHERE id = ?", two)).toEqual({ company: null });
+    // Board seats are not jobs (owner, 2026-12-18): an investor with a fund
+    // role and two boards works at the fund; someone with only a board seat
+    // is not filed under it.
+    const investor = person("Board Sitter", "board-sitter", null, null);
+    await post({
+      action: "profile",
+      v: 2,
+      publicIdentifier: "board-sitter",
+      payload: profile("board-sitter", {
+        roles: [
+          { title: "Board Observer", company: "Portfolio Co", start: [2024, 3] },
+          { title: "Principal", company: "Fund A", start: [2020, 1] },
+          { title: "Non-Executive Director", company: "Other Co", start: [2022, 1] },
+        ],
+      }),
+    });
+    expect(one("SELECT title, company FROM contacts WHERE id = ?", investor)).toEqual({ title: "Principal", company: "Fund A" });
+    expect(one<{ n: number }>("SELECT count(*) AS n FROM work_history WHERE contact_id = ?", investor).n).toBe(3);
+    const seatOnly = person("Seat Only", "seat-only", null, null);
+    await post({ action: "profile", v: 2, publicIdentifier: "seat-only", payload: profile("seat-only", { roles: [{ title: "Board Observer", company: "Portfolio Co", start: [2024, 3] }] }) });
+    expect(one("SELECT company FROM contacts WHERE id = ?", seatOnly)).toEqual({ company: null });
   });
 
   it("keeps an owner-typed place and an owner-written bio", async () => {
@@ -466,7 +487,8 @@ describe("employers a headline was misread into", () => {
     const id = person("Zip First", "zip-first", "Analyst", "Imperial College London");
     const zipRun = ins("sync_runs", { kind: "linkedin_import", status: "success", started_at: NOW - 200 * DAY });
     rawDb.prepare("UPDATE contact_field_sources SET sync_run_id = ? WHERE contact_id = ? AND field = 'title'").run(zipRun, id);
-    const two = person("Two Firms", "two-firms", "Analyst", "Charity X");
+    const two = person("Two Firms", "two-firms", "Analyst", "Sidecar Labs");
+    const seat = person("On A Board", "on-a-board", "Partner", "Acme");
     const mover = person("Real Mover", "real-mover", "Analyst", "Lazard");
     expect(repair.repairHeadlineEmployers()).toMatchObject({ fixed: 0 });
 
@@ -479,7 +501,8 @@ describe("employers a headline was misread into", () => {
       });
     const { report } = sync([
       { slug: "zip-first", first: "Zip", last: "First", headline: "TMT M&A @ Lazard | Economics @ Imperial College London" },
-      { slug: "two-firms", first: "Two", last: "Firms", headline: "Analyst at Lazard | Board member at Charity X" },
+      { slug: "two-firms", first: "Two", last: "Firms", headline: "Analyst at Lazard | Founder at Sidecar Labs" },
+      { slug: "on-a-board", first: "On", last: "Board", headline: "Partner at Index Ventures | Board Observer at Acme" },
       { slug: "real-mover", first: "Real", last: "Mover", headline: "Associate at Evercore" },
     ]);
     expect(report.jobChanges.map((c) => [c.contactId, c.old, c.new])).toEqual([[mover, "Lazard", "Evercore"]]);
@@ -487,7 +510,9 @@ describe("employers a headline was misread into", () => {
     // One current job, the one that was misread, corrected where it stood — nothing ended.
     expect(rows("SELECT company, is_current, end_date FROM work_history WHERE contact_id = ?", id)).toEqual([{ company: "Lazard", is_current: 1, end_date: null }]);
     // Two firms they could be at: left as it was, for the owner.
-    expect(one("SELECT company FROM contacts WHERE id = ?", two)).toEqual({ company: "Charity X" });
+    expect(one("SELECT company FROM contacts WHERE id = ?", two)).toEqual({ company: "Sidecar Labs" });
+    // The board an investor sits on was never where they work: moved to the fund, no card.
+    expect(one("SELECT company FROM contacts WHERE id = ?", seat)).toEqual({ company: "Index Ventures" });
     expect(rows("SELECT contact_id FROM contact_changes WHERE dismissed_at IS NULL")).toEqual([{ contact_id: mover }]);
     // The same sync again changes nothing.
     expect(sync([{ slug: "zip-first", first: "Zip", last: "First", headline: "TMT M&A @ Lazard | Economics @ Imperial College London" }]).report.stats).toMatchObject({ unchanged: 1, updated: 0 });
@@ -513,6 +538,20 @@ describe("employers a headline was misread into", () => {
     expect(one("SELECT company FROM contacts WHERE id = ?", id)).toEqual({ company: "Jefferies" });
     // One current job, at the employer the owner confirmed: the misread row is gone, the real one stays.
     expect(rows("SELECT company, source, is_current FROM work_history WHERE contact_id = ?", id)).toEqual([{ company: "Jefferies", source: "linkedin_profile", is_current: 1 }]);
+  });
+
+  it("does not question an employer because the profile also lists a board seat", async () => {
+    const id = person("Fund Partner", "fund-partner", "Partner", "Fund A");
+    await post({
+      action: "profile",
+      v: 2,
+      publicIdentifier: "fund-partner",
+      payload: profile("fund-partner", { roles: [{ title: "Partner", company: "Fund A", start: [2019, 1] }, { title: "Board Observer", company: "Portfolio Co", start: [2023, 5] }] }),
+    });
+    expect(repair.employersToCheck().total).toBe(0);
+    // …and a recorded board company is questioned once the profile shows the one real job.
+    rawDb.prepare("UPDATE contacts SET company = 'Portfolio Co' WHERE id = ?").run(id);
+    expect(repair.employersToCheck().items).toMatchObject([{ contactId: id, company: "Fund A" }]);
   });
 
   it("the owner's click sets the employer as their own word", () => {

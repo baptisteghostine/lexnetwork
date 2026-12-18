@@ -16,6 +16,7 @@ import {
   type EnrichSummary,
 } from "@/lib/linkedin/enrich";
 import { normalizeLinkedInUrl } from "@/lib/imports/linkedin";
+import { isSideRole } from "@/lib/linkedin/voyager";
 import { FULL_PROFILE_REQUESTS, parseVoyagerProfile, payloadSketch } from "@/lib/linkedin/voyager-profile";
 import { getSetting, ownerTimezone } from "@/lib/settings";
 import { localDateKey } from "@/lib/time";
@@ -433,11 +434,12 @@ export function applyProfilePayload(publicIdentifier: string, payload: unknown, 
     if (career.rolesAdded + career.rolesUpdated + career.schoolsAdded + career.schoolsUpdated > 0 || career.bio === "set") gained = true;
 
     // An employer nobody recorded, and a profile with exactly one current
-    // job: filling an empty field is new information, not a job change
+    // job (board seats aside): filling an empty field is new information, not a job change
     // (SPEC §5), so it is written without a card. A different employer
     // than the one recorded is never written here — it is listed for the
     // owner under "Employers to check" (SPEC §9g).
-    const current = parsed.roles.filter((r) => r.isCurrent);
+    // A board seat or an observer's is held beside a job, not instead of one.
+    const current = parsed.roles.filter((r) => r.isCurrent && !isSideRole(r.title));
     if (current.length === 1 && before) {
       const set: { company?: string; title?: string } = {};
       if (!before.company?.trim()) set.company = current[0].company;

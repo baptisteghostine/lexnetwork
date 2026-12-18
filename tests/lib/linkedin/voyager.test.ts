@@ -172,11 +172,26 @@ describe("splitHeadline", () => {
   });
 
   it("says when it had to choose between two firms", () => {
-    expect(readHeadline("Analyst at Lazard | Board member at Charity X")).toEqual({ title: "Analyst", company: "Lazard", certain: false });
+    expect(readHeadline("Analyst at Lazard | Founder at Sidecar Labs")).toEqual({ title: "Analyst", company: "Lazard", certain: false });
     expect(readHeadline("TMT M&A @ Lazard | Economics @ Imperial College London").certain).toBe(true);
     expect(readHeadline("Analyst at Lazard | Mentor at Lazard").certain).toBe(true);
     expect(readHeadline("VP at Foo at Bar")).toEqual({ title: "VP at Foo", company: "Bar", certain: true });
     expect(readHeadline("MSc student at LSE | BSc at Bocconi").certain).toBe(false);
+  });
+
+  it("never takes a board seat for a job (owner, 2026-12-18)", () => {
+    // An investor is an observer on a portfolio company's board; they work at the fund.
+    expect(readHeadline("Partner at Index Ventures | Board Observer at Acme")).toEqual({ title: "Partner", company: "Index Ventures", certain: true });
+    expect(readHeadline("Board Observer at Acme | Principal at Dawn Capital")).toMatchObject({ company: "Dawn Capital", certain: true });
+    expect(readHeadline("Investor at Atomico | Board Member at Foo | Non-Executive Director at Bar | Trustee at Baz")).toMatchObject({ company: "Atomico", certain: true });
+    expect(readHeadline("Analyst at Lazard | Board member at Charity X")).toMatchObject({ company: "Lazard", certain: true });
+    // Named only as a board seat: no employer is read from it at all.
+    expect(readHeadline("Growth investor | Board Observer at Acme")).toEqual({ title: "Growth investor | Board Observer at Acme", company: null, certain: true });
+    expect(readHeadline("NED at Acme | Board Director at Globex").company).toBeNull();
+    // An adviser stands back when a job is named, and counts when alone.
+    expect(readHeadline("Advisor at Startup | Partner at Fund One")).toMatchObject({ company: "Fund One", certain: true });
+    expect(readHeadline("Financial Advisor at Morgan Stanley").company).toBe("Morgan Stanley");
+    expect(readHeadline("Senior Advisor at General Atlantic | Board Member at HSBC").company).toBe("General Atlantic");
   });
 
   it("remembers how a headline used to be read", () => {
