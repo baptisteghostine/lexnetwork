@@ -1,0 +1,79 @@
+{
+ "profile": {
+  "firstName": "Tomás",
+  "lastName": "Reyes",
+  "headline": "Associate",
+  "summary": "Coverage of European fintech.",
+  "locationName": "United Kingdom",
+  "geoLocationName": "London, England",
+  "geoCountryName": "United Kingdom",
+  "miniProfile": {
+   "publicIdentifier": "tomas-reyes",
+   "firstName": "Tomás",
+   "lastName": "Reyes",
+   "occupation": "Associate"
+  }
+ },
+ "positionView": {
+  "paging": {
+   "total": 2
+  },
+  "elements": [
+   {
+    "title": "Associate",
+    "companyName": "Houlihan Lokey",
+    "timePeriod": {
+     "startDate": {
+      "month": 1,
+      "year": 2022
+     }
+    },
+    "locationName": "London, United Kingdom",
+    "description": "FinTech group. Payments, lending and capital markets technology."
+   },
+   {
+    "title": "Analyst",
+    "companyName": "Houlihan Lokey",
+    "timePeriod": {
+     "startDate": {
+      "month": 9,
+      "year": 2019
+     },
+     "endDate": {
+      "month": 12,
+      "year": 2021
+     }
+    }
+   }
+  ]
+ },
+ "positionGroupView": {
+  "elements": [
+   {
+    "name": "Houlihan Lokey",
+    "timePeriod": {
+     "startDate": {
+      "month": 9,
+      "year": 2019
+     }
+    }
+   }
+  ]
+ },
+ "educationView": {
+  "elements": [
+   {
+    "schoolName": "IE Business School",
+    "degreeName": "Master in Finance",
+    "timePeriod": {
+     "startDate": {
+      "year": 2018
+     },
+     "endDate": {
+      "year": 2019
+     }
+    }
+   }
+  ]
+ }
+}

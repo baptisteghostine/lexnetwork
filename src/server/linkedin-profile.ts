@@ -12,6 +12,8 @@ import {
   planEducation,
   planWorkHistory,
   PROFILE_SOURCE,
+  type CapturedRole,
+  type CapturedSchool,
   type CapturedSections,
 } from "@/lib/linkedin/profile-sections";
 import { upsertProvenance } from "@/server/import-engine";
@@ -33,9 +35,26 @@ export type ProfileSectionsResult = {
 };
 
 export function applyProfileSections(contactId: number, sections: CapturedSections, now = Date.now()): ProfileSectionsResult {
-  const roles = parseExperience(sections.experience ?? []);
-  const schools = parseEducation(sections.education ?? []);
-  const about = parseAbout(sections.about ?? null);
+  return applyCareer(
+    contactId,
+    {
+      roles: parseExperience(sections.experience ?? []),
+      schools: parseEducation(sections.education ?? []),
+      about: parseAbout(sections.about ?? null),
+    },
+    now
+  );
+}
+
+export type Career = { roles: CapturedRole[]; schools: CapturedSchool[]; about: string | null };
+
+/**
+ * Fit a profile's roles, schools and About to what Rolo holds, whichever
+ * way they were read: off the page the owner had open (§9c) or from the
+ * profile response the enricher fetched (§9d).
+ */
+export function applyCareer(contactId: number, career: Career, now = Date.now()): ProfileSectionsResult {
+  const { roles, schools, about } = career;
   const result: ProfileSectionsResult = {
     read: { roles: roles.length, schools: schools.length, about: about !== null },
     rolesAdded: 0,

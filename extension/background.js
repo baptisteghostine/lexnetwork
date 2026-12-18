@@ -57,7 +57,7 @@ const postToRolo = (body, path = "/api/linkedin/extension") => callRolo(path, { 
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "status") {
-    // Read-only: pairing check + last sync + location trickle progress.
+    // Read-only: pairing check + last sync + profile trickle progress.
     callRolo("/api/linkedin/extension", { method: "GET" }).then(sendResponse);
     return true;
   }
@@ -86,9 +86,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "enrichNext") {
-    postToRolo({ action: "next", batchSize: msg.batchSize }, "/api/linkedin/enrich").then(
+    // v: 2 = this extension reads whole profiles (SPEC §9d); `career:
+    // false` asks for places only, when no whole-profile request works.
+    postToRolo({ action: "next", v: 2, career: msg.career !== false, batchSize: msg.batchSize }, "/api/linkedin/enrich").then(
       sendResponse
     );
+    return true;
+  }
+  if (msg?.type === "enrichProfile") {
+    postToRolo({ action: "profile", v: 2, publicIdentifier: msg.publicIdentifier, payload: msg.payload }, "/api/linkedin/enrich").then(
+      sendResponse
+    );
+    return true;
+  }
+  if (msg?.type === "enrichMissing") {
+    postToRolo({ action: "missing", v: 2, identifiers: msg.identifiers }, "/api/linkedin/enrich").then(sendResponse);
+    return true;
+  }
+  if (msg?.type === "enrichUnreadable") {
+    postToRolo({ action: "unreadable", v: 2, payload: msg.payload, detail: msg.detail }, "/api/linkedin/enrich").then(sendResponse);
     return true;
   }
   if (msg?.type === "enrichResult") {
@@ -139,32 +155,41 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // the badge never lies about a run that is still going.
 chrome.storage.local.get("run").then(({ run }) => paintBadge(run)).catch(() => {});
 
-// ---------- scheduled weekly sync (opt-in) ----------
+// ---------- scheduled runs (opt-in) ----------
 //
-// "Remember to click" is the failure mode of a manual sync. With the
-// toggle on, a chrome.alarms alarm fires weekly and runs the connection
-// sync in a LinkedIn tab — an existing one, or a background one it opens
-// at the connections page. Pacing is the content script's and unchanged.
-// If the owner isn't logged in, the content script fails on the missing
-// session cookie and the badge goes red; nothing retries, nothing works
-// around it. Off by default: opening a tab unprompted is a bigger ask
-// than answering a click.
+// "Remember to click" is the failure mode of a manual sync. With its
+// toggle on, a chrome.alarms alarm fires — weekly for the connection
+// sync, daily for the profile trickle (0.5.0) — and runs it in a LinkedIn
+// tab: an existing one, or a background one it opens and closes again.
+// Pacing and the daily budget are the content script's and Rolo's, and
+// unchanged: the daily run reads what one click would have read. If the
+// owner isn't logged in, the content script fails on the missing session
+// cookie and the badge goes red; nothing retries, nothing works around
+// it. Off by default: opening a tab unprompted is a bigger ask than
+// answering a click.
 
 const ALARM = "rolo-weekly-sync";
 const WEEK_MINUTES = 7 * 24 * 60;
 const CONNECTIONS_URL = "https://www.linkedin.com/mynetwork/invite-connect/connections/";
+const DAILY_ALARM = "rolo-daily-profiles";
+const DAY_MINUTES = 24 * 60;
 
-async function applyAutoSync(enabled) {
+const SCHEDULED = {
+  sync: { alarm: ALARM, period: WEEK_MINUTES, first: 1, toggle: "autoSync", last: "autoSyncLastAt", message: "startSync", name: "Scheduled sync" },
+  enrich: { alarm: DAILY_ALARM, period: DAY_MINUTES, first: 2, toggle: "autoEnrich", last: "autoEnrichLastAt", message: "startEnrich", name: "The daily profile run" },
+};
+
+async function applySchedule(kind, enabled) {
+  const plan = SCHEDULED[kind];
   if (!enabled) {
-    await chrome.alarms.clear(ALARM);
+    await chrome.alarms.clear(plan.alarm);
     return null;
   }
-  const existing = await chrome.alarms.get(ALARM);
+  const existing = await chrome.alarms.get(plan.alarm);
   if (existing) return existing.scheduledTime;
-  // First run a minute out — a toggle flip should visibly do something —
-  // then weekly.
-  await chrome.alarms.create(ALARM, { delayInMinutes: 1, periodInMinutes: WEEK_MINUTES });
-  return (await chrome.alarms.get(ALARM))?.scheduledTime ?? null;
+  // First run soon — a toggle flip should visibly do something — then on its period.
+  await chrome.alarms.create(plan.alarm, { delayInMinutes: plan.first, periodInMinutes: plan.period });
+  return (await chrome.alarms.get(plan.alarm))?.scheduledTime ?? null;
 }
 
 function sleep(ms) {
@@ -181,9 +206,11 @@ async function contentReady(tabId) {
   return null;
 }
 
-async function runScheduledSync() {
-  const { autoSync, run } = await chrome.storage.local.get(["autoSync", "run"]);
-  if (!autoSync) return;
+async function runScheduled(kind) {
+  const plan = SCHEDULED[kind];
+  const stored = await chrome.storage.local.get([plan.toggle, "run"]);
+  const run = stored.run;
+  if (!stored[plan.toggle]) return;
   if (run?.status === "running") {
     // Never stack a second run — but a record can say "running" long
     // after its tab was closed, and used to switch the weekly sync off
@@ -223,9 +250,9 @@ async function runScheduledSync() {
   if (!ready) {
     await chrome.storage.local.set({
       run: {
-        kind: "sync",
+        kind,
         status: "error",
-        error: "Scheduled sync couldn't reach the LinkedIn tab, even after reloading it — open linkedin.com once, logged in, and the next weekly run will use it.",
+        error: `${plan.name} couldn't reach the LinkedIn tab, even after reloading it — open linkedin.com once, logged in, and the next run will use it.`,
         updatedAt: Date.now(),
       },
     });
@@ -233,12 +260,13 @@ async function runScheduledSync() {
   }
   if (ready.active) return; // the owner started one by hand — leave it
   // Fire and forget: the run reports through the `run` record.
-  chrome.tabs.sendMessage(tab.id, { type: "startSync" }).catch(() => {});
-  await chrome.storage.local.set({ autoSyncLastAt: Date.now(), autoSyncOpenedTab: opened ? tab.id : null });
+  chrome.tabs.sendMessage(tab.id, { type: plan.message }).catch(() => {});
+  await chrome.storage.local.set({ [plan.last]: Date.now(), autoOpenedTab: opened ? { id: tab.id, kind } : null });
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM) runScheduledSync().catch((err) => console.error("[rolo] scheduled sync:", err));
+  const kind = Object.keys(SCHEDULED).find((k) => SCHEDULED[k].alarm === alarm.name);
+  if (kind) runScheduled(kind).catch((err) => console.error(`[rolo] scheduled ${kind}:`, err));
 });
 
 // A scheduled run that opened its own tab closes it again once done, so
@@ -247,25 +275,27 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local" || !changes.run) return;
   const run = changes.run.newValue;
   if (!run || run.status === "running") return;
-  const { autoSyncOpenedTab } = await chrome.storage.local.get("autoSyncOpenedTab");
-  if (autoSyncOpenedTab && run.kind === "sync" && run.status !== "error") {
-    await chrome.tabs.remove(autoSyncOpenedTab).catch(() => {});
-    await chrome.storage.local.set({ autoSyncOpenedTab: null });
+  const { autoOpenedTab } = await chrome.storage.local.get("autoOpenedTab");
+  if (autoOpenedTab && run.kind === autoOpenedTab.kind && run.status !== "error") {
+    await chrome.tabs.remove(autoOpenedTab.id).catch(() => {});
+    await chrome.storage.local.set({ autoOpenedTab: null });
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === "setAutoSync") {
+  if (msg?.type === "setAutoSync" || msg?.type === "setAutoEnrich") {
+    const kind = msg.type === "setAutoSync" ? "sync" : "enrich";
     chrome.storage.local
-      .set({ autoSync: Boolean(msg.enabled) })
-      .then(() => applyAutoSync(Boolean(msg.enabled)))
+      .set({ [SCHEDULED[kind].toggle]: Boolean(msg.enabled) })
+      .then(() => applySchedule(kind, Boolean(msg.enabled)))
       .then((next) => sendResponse({ ok: true, next }));
     return true;
   }
-  if (msg?.type === "autoSyncStatus") {
-    chrome.storage.local.get(["autoSync", "autoSyncLastAt"]).then(async ({ autoSync, autoSyncLastAt }) => {
-      const alarm = autoSync ? await chrome.alarms.get(ALARM) : null;
-      sendResponse({ ok: true, enabled: Boolean(autoSync), next: alarm?.scheduledTime ?? null, last: autoSyncLastAt ?? null });
+  if (msg?.type === "autoSyncStatus" || msg?.type === "autoEnrichStatus") {
+    const plan = SCHEDULED[msg.type === "autoSyncStatus" ? "sync" : "enrich"];
+    chrome.storage.local.get([plan.toggle, plan.last]).then(async (stored) => {
+      const alarm = stored[plan.toggle] ? await chrome.alarms.get(plan.alarm) : null;
+      sendResponse({ ok: true, enabled: Boolean(stored[plan.toggle]), next: alarm?.scheduledTime ?? null, last: stored[plan.last] ?? null });
     });
     return true;
   }
@@ -273,5 +303,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 // Alarms survive browser restarts but not an extension reload; re-arm
-// from the stored toggle on every worker start.
-chrome.storage.local.get("autoSync").then(({ autoSync }) => applyAutoSync(Boolean(autoSync))).catch(() => {});
+// from the stored toggles on every worker start.
+chrome.storage.local
+  .get(["autoSync", "autoEnrich"])
+  .then(({ autoSync, autoEnrich }) => Promise.all([applySchedule("sync", Boolean(autoSync)), applySchedule("enrich", Boolean(autoEnrich))]))
+  .catch(() => {});

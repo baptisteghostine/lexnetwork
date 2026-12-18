@@ -5,6 +5,7 @@ import {
   DEFAULT_DAILY_CAP,
   driftWarning,
   extractLocation,
+  isPlainTitle,
   MAX_DAILY_CAP,
   nextBatch,
   publicIdentifierFromUrl,
@@ -204,5 +205,34 @@ describe("summarize + driftWarning", () => {
 
   it("stays quiet as soon as anything was found", () => {
     expect(driftWarning(summarize(results(1, 40)))).toBeNull();
+  });
+});
+
+describe("isPlainTitle", () => {
+  it("is true for a title made of rank and function", () => {
+    for (const t of ["Investment Banking Analyst", "Associate", "Executive Director", "Vice President, M&A", "Incoming Summer Analyst", "Off-Cycle Intern | Investment Banking", "Managing Director", null, ""]) {
+      expect(isPlainTitle(t), String(t)).toBe(true);
+    }
+  });
+
+  it("is false once a word says what they work on", () => {
+    for (const t of ["TMT M&A Analyst", "Technology Investment Banking Associate", "Director - TMT", "Software Investor", "Healthcare Associate", "Executive Director (FIG)"]) {
+      expect(isPlainTitle(t), t).toBe(false);
+    }
+  });
+});
+
+describe("rankCandidates — whose profile is read first", () => {
+  it("campaign people, then followed firms with plain titles, then followed firms, then movers, then the rest", () => {
+    const ranked = rankCandidates([
+      candidate({ contactId: 1, lastInteractionAt: 9_000 }),
+      candidate({ contactId: 2, movedSinceRead: true }),
+      candidate({ contactId: 3, atTrackedFirm: true, plainTitle: false }),
+      candidate({ contactId: 4, atTrackedFirm: true, plainTitle: true }),
+      candidate({ contactId: 5, inCampaign: true }),
+      candidate({ contactId: 6, plainTitle: true }),
+      candidate({ contactId: 7, hasCadence: true }),
+    ]);
+    expect(ranked.map((c) => c.contactId)).toEqual([7, 5, 4, 3, 2, 1, 6]);
   });
 });

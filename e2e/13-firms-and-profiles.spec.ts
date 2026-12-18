@@ -167,3 +167,281 @@ test("the extension reads a profile's roles and schools off the page, and Rolo s
   await expect(page.getByText("London Business School")).toBeVisible();
   expect(withDb((db) => db.prepare("SELECT count(*) AS n FROM work_history WHERE contact_id = ?").get(body.contactId))).toEqual({ n: 3 });
 });
+
+// ---------- whole profiles through the extension's own run (SPEC §9d, 2026-12-18) ----------
+
+/** What LinkedIn's API is stood in for: a whole profile, in the newer shape. */
+function wholeProfile(slug: string, description: string | null): unknown {
+  return {
+    included: [
+      {
+        $type: "com.linkedin.voyager.dash.identity.profile.Profile",
+        entityUrn: `urn:li:fsd_profile:${slug}`,
+        publicIdentifier: slug,
+        firstName: "E2E",
+        lastName: slug,
+        summary: `About ${slug}.`,
+        geoLocation: { "*geo": "urn:li:fsd_geo:1" },
+        "*profilePositionGroups": "urn:li:collectionResponse:p",
+      },
+      { $type: "com.linkedin.voyager.dash.common.Geo", entityUrn: "urn:li:fsd_geo:1", defaultLocalizedName: "London, England, United Kingdom" },
+      {
+        $type: "com.linkedin.voyager.dash.identity.profile.Position",
+        title: "Investment Banking Analyst",
+        companyName: "E2E Bank",
+        description,
+        dateRange: { start: { month: 9, year: 2023 } },
+      },
+    ],
+  };
+}
+
+type Run = { ok: boolean; error?: string; result?: { attempted: number; located: number; whole: number; gained: number; roles: number; mode: string; stopReason: string; warning: string | null } };
+type Answer = { status?: number; body?: unknown };
+
+/**
+ * The extension as shipped — its worker, then its page script — on a page
+ * served in place of linkedin.com, with `linkedIn` answering in LinkedIn's
+ * place and Rolo reached through this test's own server (a page cannot be
+ * given an extension's permissions). Nothing leaves the machine. The one
+ * change: the four seconds between profiles are not waited out here.
+ */
+async function mountExtension(page: import("playwright/test").Page, request: import("playwright/test").APIRequestContext, linkedIn: (url: URL) => Answer) {
+  const asked: string[] = [];
+  await page.route("https://www.linkedin.com/**", (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.startsWith("/voyager/api/")) return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<html><body><main>feed</main></body></html>" });
+    asked.push(url.pathname + url.search);
+    const answer = linkedIn(url);
+    return route.fulfill({ status: answer.status ?? 200, contentType: "application/json", body: JSON.stringify(answer.body ?? {}) });
+  });
+  await page.route("https://rolo.test/**", async (route) => {
+    const req = route.request();
+    const res = await request.fetch(new URL(req.url()).pathname, { method: req.method(), headers: { authorization: req.headers().authorization ?? "", "content-type": "application/json" }, data: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status(), contentType: "application/json", headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, body: await res.text() });
+  });
+  await page.context().addCookies([{ name: "JSESSIONID", value: "ajax:e2e", domain: "www.linkedin.com", path: "/" }]);
+  await page.addInitScript((token) => {
+    const noop = () => {};
+    const w = window as unknown as Record<string, unknown>;
+    // Kept across reloads of the stand-in page, as chrome.storage is.
+    const store: Record<string, unknown> = { roloUrl: "https://rolo.test", token, ...JSON.parse(sessionStorage.getItem("ext-store") ?? "{}") };
+    const listeners: ((msg: unknown, sender: unknown, respond: (v: unknown) => void) => unknown)[] = [];
+    const send = (msg: unknown) =>
+      new Promise((resolve) => {
+        let open = false;
+        for (const l of listeners) open = l(msg, {}, resolve) === true || open;
+        if (!open) resolve(null);
+      });
+    w.chrome = {
+      runtime: { onMessage: { addListener: (l: (typeof listeners)[number]) => listeners.push(l) }, sendMessage: send },
+      storage: {
+        local: {
+          get: async (keys: unknown) => {
+            if (typeof keys === "string") return { [keys]: store[keys] };
+            if (Array.isArray(keys)) return Object.fromEntries(keys.map((k) => [k, store[k]]));
+            return { ...(keys as Record<string, unknown>), ...Object.fromEntries(Object.keys(keys as object).filter((k) => k in store).map((k) => [k, store[k]])) };
+          },
+          set: async (patch: Record<string, unknown>) => {
+            Object.assign(store, patch);
+            sessionStorage.setItem("ext-store", JSON.stringify(store));
+          },
+        },
+        onChanged: { addListener: noop },
+      },
+      action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {} },
+      alarms: { get: async () => null, create: async () => {}, clear: async () => {}, onAlarm: { addListener: noop } },
+      tabs: { query: async () => [], sendMessage: async () => null, create: async () => ({}), remove: async () => {}, reload: async () => {} },
+    };
+    w.__run = (type: string) => send({ type });
+    w.__store = store;
+  }, TOKEN);
+  const worker = fs.readFileSync(path.join(__dirname, "../extension/background.js"), "utf8");
+  const script = fs.readFileSync(path.join(__dirname, "../extension/content.js"), "utf8");
+  expect(script).toContain("const PROFILE_DELAY_MS = 4000;");
+  const load = async () => {
+    await page.goto("https://www.linkedin.com/feed/");
+    await page.addScriptTag({ content: `(() => {${worker}\n})();` });
+    await page.addScriptTag({ content: script.replace("const PROFILE_DELAY_MS = 4000;", "const PROFILE_DELAY_MS = 20;") });
+  };
+  await load();
+  return {
+    asked,
+    /** A new run in a freshly loaded tab, as the next day's would be. */
+    reload: load,
+    run: async () => (await page.evaluate(() => (window as unknown as { __run: (t: string) => Promise<unknown> }).__run("startEnrich"))) as Run,
+    memory: async () => await page.evaluate(() => (window as unknown as { __store: { profileRequests?: { working: string | null; refused: string[]; noneFor: string | null } } }).__store.profileRequests),
+  };
+}
+
+/** People for the run to read; everyone already in the database is marked as read. */
+function queueForReading(people: [name: string, slug: string][]): number[] {
+  const now = Date.now();
+  return withDb((db) => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('linkedin_extension.token', ?)").run(JSON.stringify(TOKEN));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('linkedin_enrich.enabled', 'true')").run();
+    db.prepare("UPDATE contacts SET location_checked_at = ?, career_checked_at = ?").run(now - 2 * 86_400_000, now - 2 * 86_400_000);
+    return people.map(([name, slug]) => {
+      const id = Number(
+        db
+          .prepare("INSERT INTO contacts (first_name, last_name, display_name, title, company, created_at, updated_at) VALUES (?, 'Backfill', ?, 'Investment Banking Analyst', 'E2E Bank', ?, ?)")
+          .run(name, `${name} Backfill`, now, now).lastInsertRowid
+      );
+      db.prepare("INSERT INTO contact_socials (contact_id, platform, url, source, created_at) VALUES (?, 'linkedin', ?, 'linkedin', ?)").run(id, `https://www.linkedin.com/in/${slug}`, now);
+      return id;
+    });
+  });
+}
+
+const topOfProfile = (slug: string): unknown => ({
+  included: [
+    { $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: "E2E", lastName: slug, geoLocation: { "*geo": "urn:li:fsd_geo:2" } },
+    { $type: "com.linkedin.voyager.dash.common.Geo", entityUrn: "urn:li:fsd_geo:2", defaultLocalizedName: "Paris, Île-de-France, France" },
+  ],
+});
+
+test("the extension's profile run finds the request that works, reads each person once, and Rolo keeps what they wrote", async ({ page, request }) => {
+  const [tmt, plain, gone] = queueForReading([
+    ["Tara", "e2e-tmt-in-role"],
+    ["Paul", "e2e-plain"],
+    ["Gina", "e2e-left-linkedin"],
+  ]);
+  // The first request Rolo names is one LinkedIn no longer serves; the
+  // second returns whole profiles; one member has left.
+  const ext = await mountExtension(page, request, (url) => {
+    const slug = url.searchParams.get("memberIdentity") ?? "";
+    if (url.search.includes("FullProfileWithEntities-93")) return { status: 400 };
+    if (!url.search.includes("FullProfileWithEntities-35") || slug === "e2e-left-linkedin") return { status: 404 };
+    return { body: wholeProfile(slug, slug === "e2e-tmt-in-role" ? "Technology, Media & Telecom (TMT) coverage: software and IT services." : null) };
+  });
+
+  const first = await ext.run();
+  expect(first.error).toBeUndefined();
+  expect(first.result).toMatchObject({ attempted: 3, whole: 2, gained: 2, roles: 2, mode: "career", stopReason: "every contact has been checked", warning: null });
+
+  // The retired request was tried once, on the first person only; after
+  // that one request per person, and never a second for anyone.
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities-93"))).toHaveLength(1);
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities-35"))).toHaveLength(3);
+  expect(ext.asked.every((u) => u.startsWith("/voyager/api/identity/"))).toBe(true);
+  expect(ext.asked).toHaveLength(4);
+  expect(await ext.memory()).toMatchObject({ working: "dash-full-35", refused: [] });
+
+  // What Rolo holds now.
+  expect(withDb((db) => db.prepare("SELECT title, company, description, source FROM work_history WHERE contact_id = ?").all(tmt))).toEqual([
+    { title: "Investment Banking Analyst", company: "E2E Bank", description: "Technology, Media & Telecom (TMT) coverage: software and IT services.", source: "linkedin_profile" },
+  ]);
+  expect(withDb((db) => db.prepare("SELECT id, location, career_checked_at IS NOT NULL AS read FROM contacts WHERE id IN (?, ?, ?) ORDER BY id").all(tmt, plain, gone))).toEqual([
+    { id: tmt, location: "London, England, United Kingdom", read: 1 },
+    { id: plain, location: "London, England, United Kingdom", read: 1 },
+    // A member who left: looked for, nothing found, not asked again tomorrow.
+    { id: gone, location: null, read: 1 },
+  ]);
+
+  // A second run the same day asks LinkedIn for nothing.
+  const before = ext.asked.length;
+  expect((await ext.run()).result).toMatchObject({ attempted: 0, stopReason: "every contact has been checked" });
+  expect(ext.asked).toHaveLength(before);
+
+  // And the owner sees it on the person's page.
+  await page.goto(`/contacts/${tmt}`);
+  await expect(page.getByText("Technology, Media & Telecom (TMT) coverage: software and IT services.")).toBeVisible();
+  await expect(page.getByText("About e2e-tmt-in-role.")).toBeVisible();
+});
+
+test("when no request returns a whole profile the run says so, keeps filling in places, and does not ask again", async ({ page, request }) => {
+  const ids = queueForReading([
+    ["Ann", "e2e-card-1"],
+    ["Bea", "e2e-card-2"],
+    ["Cy", "e2e-card-3"],
+    ["Dee", "e2e-card-4"],
+  ]);
+  // LinkedIn answers every request, but only ever with the top of the profile.
+  const ext = await mountExtension(page, request, (url) => ({ body: topOfProfile(url.searchParams.get("memberIdentity") ?? url.pathname.split("/")[5] ?? "") }));
+
+  const first = await ext.run();
+  expect(first.error).toBeUndefined();
+  expect(first.result).toMatchObject({ whole: 0, mode: "places" });
+  expect(first.result?.warning).toMatch(/Career history could not be read/);
+  expect(first.result?.warning).toMatch(/dash-full-93: answered without career sections/);
+  // Three people were tried on every request Rolo names; nobody after them.
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities"))).toHaveLength(6);
+  expect(ext.asked.filter((u) => u.includes("/profileView"))).toHaveLength(3);
+  // Places were still read for all four, and nobody's career is marked as read.
+  expect(withDb((db) => db.prepare(`SELECT location, career_checked_at AS c FROM contacts WHERE id IN (${ids.join(",")})`).all())).toEqual(
+    ids.map(() => ({ location: "Paris, Île-de-France, France", c: null }))
+  );
+  // What the answer was made of is kept for the fix; nothing it said.
+  const kept = withDb((db) => db.prepare("SELECT status, error, report_json FROM sync_runs WHERE file_name LIKE 'profile-shape-%'").all()) as { status: string; error: string; report_json: string }[];
+  expect(kept).toHaveLength(1);
+  expect(kept[0].status).toBe("failed");
+  expect(kept[0].report_json).not.toContain("e2e-card");
+
+  // The next day: the same list from Rolo is not tried again.
+  withDb((db) => db.prepare(`UPDATE contacts SET location_checked_at = NULL WHERE id = ?`).run(ids[0]));
+  await ext.reload();
+  const before = ext.asked.length;
+  const second = await ext.run();
+  expect(second.result).toMatchObject({ mode: "places", attempted: 1 });
+  expect(second.result?.warning).toMatch(/Career history is not being read/);
+  expect(ext.asked.slice(before).some((u) => u.includes("FullProfileWithEntities"))).toBe(false);
+});
+
+test("a request LinkedIn refuses stops the run and is never sent again", async ({ page, request }) => {
+  withDb((db) => db.prepare("DELETE FROM sync_runs WHERE file_name LIKE 'profile-shape-%'").run());
+  const [id] = queueForReading([["Rae", "e2e-refused"]]);
+  const ext = await mountExtension(page, request, (url) => {
+    if (url.search.includes("FullProfileWithEntities-93")) return { status: 403 };
+    if (url.search.includes("FullProfileWithEntities-35")) return { body: wholeProfile("e2e-refused", "Software coverage.") };
+    return { status: 404 };
+  });
+
+  const first = await ext.run();
+  expect(first.ok).toBe(false);
+  expect(first.error).toMatch(/LinkedIn refused the request \(HTTP 403\)/);
+  // One request, then nothing: no other request was tried on the strength of a refusal.
+  expect(ext.asked).toHaveLength(1);
+  expect(withDb((db) => db.prepare("SELECT career_checked_at AS c, location_checked_at AS l FROM contacts WHERE id = ?").get(id))).toEqual({ c: null, l: null });
+  expect(await ext.memory()).toMatchObject({ working: null, refused: ["dash-full-93"] });
+
+  // Another day, another run: the refused request is left out, and the next one works.
+  await ext.reload();
+  const second = await ext.run();
+  expect(second.result).toMatchObject({ whole: 1, mode: "career" });
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities-93"))).toHaveLength(1);
+  expect(await ext.memory()).toMatchObject({ working: "dash-full-35", refused: ["dash-full-93"] });
+});
+
+test("an employer Rolo is unsure of waits on the Firms page for the owner's answer", async ({ page }) => {
+  const now = Date.now();
+  const [asked, kept] = withDb((db) => {
+    const run = Number(db.prepare("INSERT INTO sync_runs (kind, status, started_at) VALUES ('linkedin_import', 'success', ?)").run(now).lastInsertRowid);
+    return (["Uma", "Vic"] as const).map((name) => {
+      const id = Number(
+        db
+          .prepare("INSERT INTO contacts (first_name, last_name, display_name, title, company, created_at, updated_at) VALUES (?, 'Unsure', ?, 'Consultant @ ClientCo E2E | on assignment', 'Agency E2E', ?, ?)")
+          .run(name, `${name} Unsure`, now, now).lastInsertRowid
+      );
+      for (const field of ["title", "company"]) db.prepare("INSERT INTO contact_field_sources (contact_id, field, source, sync_run_id, updated_at) VALUES (?, ?, 'linkedin', ?, ?)").run(id, field, run, now);
+      return id;
+    });
+  });
+
+  await page.goto("/outreach/firms");
+  const section = page.getByRole("region", { name: "Employers to check" });
+  await expect(section.getByTestId("employer-check-row")).toHaveCount(2);
+  if (process.env.E2E_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.E2E_SCREENSHOT_DIR, "firms-employers-to-check.png"), fullPage: true });
+
+  const uma = section.getByTestId("employer-check-row").filter({ hasText: "Uma Unsure" });
+  await expect(uma).toContainText("filed under Agency E2E");
+  await uma.getByRole("button", { name: "Works at ClientCo E2E" }).click();
+  await expect(section.getByTestId("employer-check-row")).toHaveCount(1);
+  await section.getByTestId("employer-check-row").filter({ hasText: "Vic Unsure" }).getByRole("button", { name: "Keep as is" }).click();
+  await expect(page.getByRole("region", { name: "Employers to check" })).toHaveCount(0);
+
+  expect(withDb((db) => db.prepare("SELECT c.company, s.source FROM contacts c JOIN contact_field_sources s ON s.contact_id = c.id AND s.field = 'company' WHERE c.id = ?").get(asked))).toEqual({
+    company: "ClientCo E2E",
+    source: "user",
+  });
+  expect(withDb((db) => db.prepare("SELECT company FROM contacts WHERE id = ?").get(kept))).toEqual({ company: "Agency E2E" });
+});

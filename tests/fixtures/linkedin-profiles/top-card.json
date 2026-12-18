@@ -1,0 +1,37 @@
+{
+ "data": {
+  "*elements": [
+   "urn:li:fsd_profile:ACoAAA1"
+  ]
+ },
+ "included": [
+  {
+   "$type": "com.linkedin.voyager.dash.identity.profile.Profile",
+   "entityUrn": "urn:li:fsd_profile:ACoAAA1",
+   "publicIdentifier": "maya-okafor",
+   "firstName": "Maya",
+   "lastName": "Okafor",
+   "headline": "Investment Banking Analyst at Lazard",
+   "geoLocation": {
+    "*geo": "urn:li:fsd_geo:90009496"
+   },
+   "*profileTopPosition": "urn:li:collectionResponse:top1"
+  },
+  {
+   "$type": "com.linkedin.voyager.dash.common.Geo",
+   "entityUrn": "urn:li:fsd_geo:90009496",
+   "defaultLocalizedName": "London, England, United Kingdom"
+  },
+  {
+   "$type": "com.linkedin.voyager.dash.identity.profile.Position",
+   "title": "Investment Banking Analyst",
+   "companyName": "Lazard",
+   "dateRange": {
+    "start": {
+     "month": 7,
+     "year": 2024
+    }
+   }
+  }
+ ]
+}

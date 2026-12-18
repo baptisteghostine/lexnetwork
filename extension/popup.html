@@ -238,7 +238,7 @@
           <div class="s" id="sLast">never synced</div>
         </div>
         <div class="stat">
-          <div class="k">Locations</div>
+          <div class="k">Profiles</div>
           <div class="v" id="sLoc">—</div>
           <div class="s" id="sBudget"></div>
         </div>
@@ -253,13 +253,17 @@
 
       <div class="actions">
         <button id="sync" class="btn primary">Sync connections</button>
-        <button id="enrich" class="btn">Fill in locations</button>
+        <button id="enrich" class="btn">Fill in profiles</button>
         <button id="stop" class="btn danger" hidden>Stop</button>
       </div>
       <p id="hint" class="muted"></p>
       <label class="auto">
         <input id="autoSync" type="checkbox" />
         <span>Sync weekly on its own <span id="autoSyncWhen" class="when"></span></span>
+      </label>
+      <label class="auto">
+        <input id="autoEnrich" type="checkbox" />
+        <span>Fill in profiles daily on its own <span id="autoEnrichWhen" class="when"></span></span>
       </label>
     </section>
 

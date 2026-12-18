@@ -1,11 +1,12 @@
 import "server-only";
 
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
-import { db } from "@/db/client";
-import { contacts, contactSocials } from "@/db/schema";
+import { db, rawDb } from "@/db/client";
+import { contactFieldSources, contacts, contactSocials, syncRuns } from "@/db/schema";
 import {
   clampDailyCap,
+  isPlainTitle,
   nextBatch,
   publicIdentifierFromUrl,
   RECHECK_AFTER_MS,
@@ -15,10 +16,17 @@ import {
   type EnrichSummary,
 } from "@/lib/linkedin/enrich";
 import { normalizeLinkedInUrl } from "@/lib/imports/linkedin";
-import { getSetting } from "@/lib/settings";
+import { FULL_PROFILE_REQUESTS, parseVoyagerProfile, payloadSketch } from "@/lib/linkedin/voyager-profile";
+import { getSetting, ownerTimezone } from "@/lib/settings";
+import { localDateKey } from "@/lib/time";
 import { executeLinkedInRows } from "@/server/linkedin-import";
+import { applyCareer, type ProfileSectionsResult } from "@/server/linkedin-profile";
+import { listCampaignRecords } from "@/server/outreach-core";
+import { trackedFirms } from "@/server/tracked-firms";
 
-// Server half of the profile-location enricher (SPEC §9d). The extension
+// Server half of the profile enricher (SPEC §9d): the place and, since
+// 2026-12-18, the career history — roles with what the person wrote
+// under each, schools, About — of people already in Rolo. The extension
 // does the fetching — it is the only thing that can, since Cloudflare
 // fingerprints the TLS handshake of anything else (SPEC §9c) — and this
 // module decides who to ask about and what to do with the answers.
@@ -37,26 +45,39 @@ export function dailyCap(): number {
   return clampDailyCap(getSetting<number>("linkedin_enrich.daily_cap"));
 }
 
-/** Contacts checked since `since` — the spent half of today's budget. */
+/**
+ * Contacts whose profile was asked for since `since` — the spent half of
+ * today's budget. One request answers for the place and the career both,
+ * so a contact counts once whichever stamp it left.
+ */
 export function checkedSince(since: number): number {
   const row = db
     .select({ n: sql<number>`count(*)` })
     .from(contacts)
-    .where(gte(contacts.locationCheckedAt, since))
+    .where(sql`(${contacts.locationCheckedAt} >= ${since} OR ${contacts.careerCheckedAt} >= ${since})`)
     .get();
   return row?.n ?? 0;
 }
 
 /**
- * Everyone eligible for a location lookup: active, LinkedIn-sourced, and
- * either never checked or checked long enough ago to be worth re-asking.
+ * Everyone whose profile is worth asking for: active, with a LinkedIn
+ * profile, and either never read or read long enough ago to be worth
+ * re-asking — for the place, or (with `career`) for the career history.
+ * Someone whose employer changed since their profile was read is due at
+ * once: that is how a profile is kept current when a person moves.
  *
  * Contacts who already have a location are deliberately included when
  * their check is stale — someone who moved city is exactly the person the
  * map should stop showing in the wrong country. The provenance rules
  * decide whether the new value is allowed to land.
+ *
+ * `career: false` is what an extension from before 2026-12-18 is served:
+ * it reads only the top of a profile, so offering it people who are due
+ * for their career would spend the budget on the same people every day.
  */
-export function enrichCandidates(now: number): EnrichCandidate[] {
+export function enrichCandidates(now: number, opts: { career?: boolean } = {}): EnrichCandidate[] {
+  const career = opts.career ?? true;
+  const stale = now - RECHECK_AFTER_MS;
   const rows = db
     .select({
       contactId: contacts.id,
@@ -65,18 +86,40 @@ export function enrichCandidates(now: number): EnrichCandidate[] {
       cadenceDays: contacts.cadenceDays,
       lastInteractionAt: contacts.lastInteractionAt,
       createdAt: contacts.createdAt,
-      checkedAt: contacts.locationCheckedAt,
+      locationCheckedAt: contacts.locationCheckedAt,
+      careerCheckedAt: contacts.careerCheckedAt,
+      title: contacts.title,
+      company: contacts.company,
     })
     .from(contacts)
     .innerJoin(contactSocials, eq(contactSocials.contactId, contacts.id))
-    .where(
-      and(
-        isNull(contacts.archivedAt),
-        eq(contactSocials.platform, "linkedin"),
-        sql`(${contacts.locationCheckedAt} IS NULL OR ${contacts.locationCheckedAt} < ${now - RECHECK_AFTER_MS})`
-      )
-    )
+    .where(and(isNull(contacts.archivedAt), eq(contactSocials.platform, "linkedin")))
     .all();
+
+  // When each person's employer was last seen to change (SPEC §5).
+  const movedAt = new Map<number, number>();
+  if (career) {
+    for (const r of rawDb.prepare(`SELECT contact_id AS id, MAX(detected_at) AS at FROM contact_changes WHERE field = 'company' GROUP BY contact_id`).all() as {
+      id: number;
+      at: number;
+    }[]) {
+      movedAt.set(r.id, r.at);
+    }
+  }
+  const campaignGroups = career
+    ? listCampaignRecords()
+        .filter((c) => c.archivedAt === null)
+        .map((c) => c.groupId)
+    : [];
+  const inCampaign = new Set<number>();
+  if (campaignGroups.length > 0) {
+    for (const r of rawDb
+      .prepare(`SELECT DISTINCT contact_id AS id FROM group_members WHERE group_id IN (${campaignGroups.map(() => "?").join(",")})`)
+      .all(...campaignGroups) as { id: number }[]) {
+      inCampaign.add(r.id);
+    }
+  }
+  const tracked = career ? trackedFirms() : null;
 
   // One entry per contact: a contact can carry several LinkedIn URLs
   // (merge history, raw + normalized), and asking twice about the same
@@ -84,6 +127,10 @@ export function enrichCandidates(now: number): EnrichCandidate[] {
   const byContact = new Map<number, EnrichCandidate>();
   for (const r of rows) {
     if (byContact.has(r.contactId)) continue;
+    const moved = career && r.careerCheckedAt !== null && (movedAt.get(r.contactId) ?? 0) > r.careerCheckedAt;
+    const wantsLocation = r.locationCheckedAt === null || r.locationCheckedAt < stale;
+    const wantsCareer = career && (r.careerCheckedAt === null || r.careerCheckedAt < stale || moved);
+    if (!wantsLocation && !wantsCareer) continue;
     const normalized = normalizeLinkedInUrl(r.url);
     const publicIdentifier = normalized
       ? publicIdentifierFromUrl(normalized)
@@ -96,6 +143,14 @@ export function enrichCandidates(now: number): EnrichCandidate[] {
       hasCadence: r.cadenceDays !== null,
       lastInteractionAt: r.lastInteractionAt,
       createdAt: r.createdAt,
+      ...(career
+        ? {
+            inCampaign: inCampaign.has(r.contactId),
+            atTrackedFirm: tracked?.has(r.company) ?? false,
+            plainTitle: isPlainTitle(r.title),
+            movedSinceRead: moved,
+          }
+        : {}),
     });
   }
   return [...byContact.values()];
@@ -110,8 +165,8 @@ export type EnrichBatch = {
 };
 
 /** Hand the extension the next slice of work. */
-export function takeEnrichBatch(now: number, batchSize: number): EnrichBatch {
-  const candidates = enrichCandidates(now);
+export function takeEnrichBatch(now: number, batchSize: number, opts: { career?: boolean } = {}): EnrichBatch {
+  const candidates = enrichCandidates(now, opts);
   const cap = dailyCap();
   const spent = checkedSince(startOfDayWindow(now));
   const batch = nextBatch(candidates, {
@@ -124,6 +179,11 @@ export function takeEnrichBatch(now: number, batchSize: number): EnrichBatch {
     remainingToday: Math.max(0, cap - spent - batch.length),
     queued: candidates.length,
   };
+}
+
+/** The requests that return a whole profile, for the extension to try in order (SPEC §9d). */
+export function fullProfileRequests(): { key: string; path: string }[] {
+  return FULL_PROFILE_REQUESTS.map((r) => ({ ...r }));
 }
 
 /**
@@ -243,6 +303,183 @@ export function contactIdsFor(identifiers: string[]): Map<string, number> {
   return map;
 }
 
+// ---------- a whole profile (career history, 2026-12-18) ----------
+
+export type ProfileApplied = {
+  /** False when nobody in Rolo has this profile address any more. */
+  known: boolean;
+  shape: "full" | "card";
+  /** What the response was read as. */
+  read: { roles: number; schools: number; about: boolean; location: boolean };
+  /** Whether anything on the contact changed because of it. */
+  gained: boolean;
+  career: ProfileSectionsResult | null;
+};
+
+/** One row per day for the profiles read that day, so the run list and the overview can say what happened. */
+function tallyProfileRead(now: number, gained: boolean): void {
+  const fileName = `profiles-read-${localDateKey(ownerTimezone(), now)}`;
+  const run = db
+    .select({ id: syncRuns.id, statsJson: syncRuns.statsJson })
+    .from(syncRuns)
+    .where(and(eq(syncRuns.kind, "linkedin_profile_enrich"), eq(syncRuns.fileName, fileName)))
+    .orderBy(desc(syncRuns.id))
+    .get();
+  let stats = { total: 0, new: 0, updated: 0, unchanged: 0, conflicts: 0, errors: 0 };
+  if (run?.statsJson) {
+    try {
+      stats = { ...stats, ...(JSON.parse(run.statsJson) as Partial<typeof stats>) };
+    } catch {
+      // An unreadable tally starts again from zero.
+    }
+  }
+  stats.total += 1;
+  if (gained) stats.updated += 1;
+  else stats.unchanged += 1;
+  if (run) {
+    db.update(syncRuns).set({ statsJson: JSON.stringify(stats), finishedAt: now, status: "success" }).where(eq(syncRuns.id, run.id)).run();
+  } else {
+    db.insert(syncRuns).values({ kind: "linkedin_profile_enrich", fileName, status: "success", statsJson: JSON.stringify(stats), startedAt: now, finishedAt: now }).run();
+  }
+}
+
+/**
+ * Apply one profile response the extension fetched. The place goes
+ * through the import core as before; roles, schools and About are fitted
+ * by the same planner the page capture uses (adds and fills in, never
+ * removes, never a job-change card). Stamps follow what was really read:
+ * the place is always looked for; the career stamp is left only by a
+ * response that carries career sections, so a top-card answer does not
+ * put anyone out of reach for six months.
+ */
+export function applyProfilePayload(publicIdentifier: string, payload: unknown, now = Date.now()): ProfileApplied {
+  const identifier = publicIdentifier.trim().toLowerCase();
+  const parsed = parseVoyagerProfile(payload, identifier);
+  const read = { roles: parsed.roles.length, schools: parsed.schools.length, about: parsed.about !== null, location: parsed.location !== null };
+  // Only enrich people we already know (see applyEnrichResults).
+  const contactId = contactIdsFor([identifier]).get(identifier);
+  if (contactId === undefined) return { known: false, shape: parsed.shape, read, gained: false, career: null };
+
+  let gained = false;
+  const before = db.select({ location: contacts.location, company: contacts.company, title: contacts.title }).from(contacts).where(eq(contacts.id, contactId)).get();
+  const sameText = (a: string | null | undefined, b: string) => (a ?? "").replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+  if (parsed.location !== null && !sameText(before?.location, parsed.location)) {
+    // Through the import core, so an owner-typed location is a conflict and never overwritten.
+    const outcome = executeLinkedInRows({
+      connections: [
+        {
+          firstName: "",
+          lastName: "",
+          profileUrl: `linkedin.com/in/${identifier}`,
+          profileUrlRaw: `https://www.linkedin.com/in/${identifier}`,
+          email: null,
+          company: null,
+          position: null,
+          connectedOn: null,
+          location: parsed.location,
+        },
+      ],
+      messages: [],
+      ownerName: null,
+      runKind: "linkedin_profile_enrich",
+      fileName: `profile-enrich-${new Date(now).toISOString().slice(0, 10)}`,
+      fileSha256: null,
+    });
+    if (outcome.report.stats.updated > 0) gained = true;
+  }
+
+  let career: ProfileSectionsResult | null = null;
+  if (parsed.shape === "full") {
+    career = applyCareer(contactId, { roles: parsed.roles, schools: parsed.schools, about: parsed.about }, now);
+    if (career.rolesAdded + career.rolesUpdated + career.schoolsAdded + career.schoolsUpdated > 0 || career.bio === "set") gained = true;
+
+    // An employer nobody recorded, and a profile with exactly one current
+    // job: filling an empty field is new information, not a job change
+    // (SPEC §5), so it is written without a card. A different employer
+    // than the one recorded is never written here — it is listed for the
+    // owner under "Employers to check" (SPEC §9g).
+    const current = parsed.roles.filter((r) => r.isCurrent);
+    if (current.length === 1 && before) {
+      const set: { company?: string; title?: string } = {};
+      if (!before.company?.trim()) set.company = current[0].company;
+      if (!before.title?.trim() && current[0].title) set.title = current[0].title;
+      if (set.company !== undefined || set.title !== undefined) {
+        db.transaction(() => {
+          db.update(contacts).set({ ...set, updatedAt: now }).where(eq(contacts.id, contactId)).run();
+          for (const field of Object.keys(set) as ("company" | "title")[]) {
+            db.insert(contactFieldSources)
+              .values({ contactId, field, source: "linkedin", syncRunId: null, updatedAt: now })
+              .onConflictDoUpdate({ target: [contactFieldSources.contactId, contactFieldSources.field], set: { source: "linkedin", syncRunId: null, updatedAt: now } })
+              .run();
+          }
+        });
+        gained = true;
+      }
+    }
+  }
+
+  db.update(contacts)
+    .set({ locationCheckedAt: now, ...(parsed.shape === "full" ? { careerCheckedAt: now } : {}) })
+    .where(eq(contacts.id, contactId))
+    .run();
+  if (parsed.shape === "full") tallyProfileRead(now, gained);
+  return { known: true, shape: parsed.shape, read, gained, career };
+}
+
+/**
+ * Profiles that gave no answer while others did — a member who left. Both
+ * stamps, so the queue moves past them instead of asking every day.
+ */
+export function stampUnanswered(identifiers: string[], now = Date.now()): number {
+  const ids = contactIdsFor(identifiers.map((i) => i.trim().toLowerCase()));
+  for (const id of ids.values()) {
+    db.update(contacts).set({ locationCheckedAt: now, careerCheckedAt: now }).where(eq(contacts.id, id)).run();
+  }
+  return ids.size;
+}
+
+/**
+ * Keep what a failed read was made of — record types and key names, no
+ * values — as a failed run, so a change in LinkedIn's response can be
+ * fixed from the report. At most one a day.
+ */
+export function recordUnreadableProfile(payload: unknown, detail: string, now = Date.now()): void {
+  const fileName = `profile-shape-${localDateKey(ownerTimezone(), now)}`;
+  const existing = db
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(and(eq(syncRuns.kind, "linkedin_profile_enrich"), eq(syncRuns.fileName, fileName)))
+    .get();
+  if (existing) return;
+  db.insert(syncRuns)
+    .values({
+      kind: "linkedin_profile_enrich",
+      fileName,
+      status: "failed",
+      error: detail.slice(0, 500),
+      reportJson: JSON.stringify({ kind: "profile_shape", sketch: payloadSketch(payload) }),
+      startedAt: now,
+      finishedAt: now,
+    })
+    .run();
+}
+
+/** How much of the network has been read, and what it gave. */
+export function careerCounts(): { profilesRead: number; withCareerHistory: number; withRoleDescriptions: number; withAbout: number } {
+  const row = rawDb
+    .prepare(
+      `SELECT
+         (SELECT count(*) FROM contacts WHERE archived_at IS NULL AND career_checked_at IS NOT NULL) AS profilesRead,
+         (SELECT count(DISTINCT w.contact_id) FROM work_history w JOIN contacts c ON c.id = w.contact_id
+           WHERE c.archived_at IS NULL AND w.source = 'linkedin_profile') AS withCareerHistory,
+         (SELECT count(DISTINCT w.contact_id) FROM work_history w JOIN contacts c ON c.id = w.contact_id
+           WHERE c.archived_at IS NULL AND w.description IS NOT NULL AND w.description != '') AS withRoleDescriptions,
+         (SELECT count(*) FROM contacts WHERE archived_at IS NULL AND bio IS NOT NULL AND bio != '') AS withAbout`
+    )
+    .get() as { profilesRead: number; withCareerHistory: number; withRoleDescriptions: number; withAbout: number };
+  return row;
+}
+
 export type EnrichProgress = {
   enabled: boolean;
   dailyCap: number;
@@ -252,16 +489,20 @@ export type EnrichProgress = {
   queued: number;
   located: number;
   linkedInContacts: number;
+  /** Contacts whose whole profile has been read, and how many of those have role text. */
+  profilesRead: number;
+  withRoleDescriptions: number;
 };
 
 /**
  * One line of truth for the extension popup: whether the trickle is on,
- * how much of today's budget is left, and how full the map is. Read-only,
+ * how much of today's budget is left, and how far it has got. Read-only,
  * so opening the popup never spends budget or stamps anyone checked.
  */
 export function enrichProgress(now: number): EnrichProgress {
   const cap = dailyCap();
   const counts = linkedInLocationCounts();
+  const career = careerCounts();
   return {
     enabled: enrichEnabled(),
     dailyCap: cap,
@@ -269,5 +510,7 @@ export function enrichProgress(now: number): EnrichProgress {
     queued: enrichCandidates(now).length,
     located: counts.located,
     linkedInContacts: counts.total,
+    profilesRead: career.profilesRead,
+    withRoleDescriptions: career.withRoleDescriptions,
   };
 }

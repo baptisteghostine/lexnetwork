@@ -437,7 +437,7 @@ function EnrichControls({ data }: { data: EnrichStatus }) {
   const [pending, start] = useTransition();
   const router = useRouter();
   const [cap, setCap] = useState(String(data.dailyCap));
-  const remaining = Math.max(0, data.linkedInContacts - data.located);
+  const remaining = data.queued;
   // The server clamps to [1, MAX_DAILY_CAP] (SPEC §9d); the input mirrors
   // the clamped value back so the owner sees what was actually stored.
   const saveCap = () => {
@@ -468,13 +468,17 @@ function EnrichControls({ data }: { data: EnrichStatus }) {
           }
         />
         <span>
-          <span className="font-medium">Fill in locations from profiles</span>
+          <span className="font-medium">Fill in profiles</span>
           <span className="block text-muted-foreground">
-            The connections list carries no location, so each one costs a
-            separate profile read. Capped at {data.dailyCap}/day, most
-            important people first — press “Fill in locations” in the
-            extension while you browse. Same terms as the sync: automated
-            access breaches LinkedIn&apos;s User Agreement, and the
+            The connections list carries a name and a headline, nothing
+            else. Where someone is, the roles they have held and what they
+            wrote under each, their schools and their About text are on
+            their profile — one read per person. Capped at {data.dailyCap}/day;
+            people you are working with first, then the firms you follow
+            (people whose title does not say what they work on before the
+            rest), then everyone else. Press “Fill in profiles” in the
+            extension, or tick its daily box. Same terms as the sync:
+            automated access breaches LinkedIn&apos;s User Agreement, and the
             account-restriction risk is yours.
           </span>
         </span>
@@ -505,8 +509,9 @@ function EnrichControls({ data }: { data: EnrichStatus }) {
       </div>
       {data.linkedInContacts > 0 && (
         <p className="text-xs text-muted-foreground">
-          {data.located} of {data.linkedInContacts} LinkedIn contacts have a
-          location
+          {data.profilesRead} of {data.linkedInContacts} profiles read in full ·{" "}
+          {data.withRoleDescriptions} with a role described in their own words ·{" "}
+          {data.located} with a location
           {remaining > 0
             ? ` · ${remaining} to go, about ${Math.ceil(remaining / Math.max(1, data.dailyCap))} day${Math.ceil(remaining / Math.max(1, data.dailyCap)) === 1 ? "" : "s"} at this rate`
             : " · complete"}

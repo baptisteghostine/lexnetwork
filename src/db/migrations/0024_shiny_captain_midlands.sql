@@ -1,0 +1,1 @@
+ALTER TABLE `contacts` ADD `career_checked_at` integer;

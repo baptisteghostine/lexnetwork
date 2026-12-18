@@ -71,7 +71,11 @@ function renderStats() {
   }
 
   if (e) {
-    $("sLoc").textContent = `${n(e.located)} / ${n(e.linkedInContacts)}`;
+    // A Rolo from before whole profiles (0.5) reports places only.
+    $("sLoc").textContent =
+      typeof e.profilesRead === "number"
+        ? `${n(e.profilesRead)} / ${n(e.linkedInContacts)} read`
+        : `${n(e.located)} / ${n(e.linkedInContacts)}`;
     if (!e.enabled) {
       $("sBudget").textContent = "off in Rolo settings";
       $("sBudget").className = "s warn";
@@ -115,8 +119,12 @@ function describeResult(run) {
       (r.warning ? `\n\n⚠ ${r.warning}` : "")
     ).trimEnd();
   }
+  const counts =
+    (r.whole ?? 0) > 0
+      ? `${n(r.whole)} read in full · ${n(r.gained ?? 0)} gained something new · ${n(r.roles ?? 0)} roles between them.`
+      : `${n(r.located ?? 0)} had a location.`;
   return (
-    `${run.status === "stopped" ? "Stopped — read" : "Read"} ${n(r.attempted ?? 0)} profiles · ${n(r.located ?? 0)} had a location.\n` +
+    `${run.status === "stopped" ? "Stopped — asked for" : "Asked for"} ${n(r.attempted ?? 0)} profiles · ${counts}\n` +
     (run.status === "stopped" ? "" : `Stopped: ${r.stopReason ?? "unknown"}`) +
     // A drift warning matters more than the counts — never let an
     // all-placeless run look like a clean one.
@@ -153,7 +161,7 @@ function renderRun(run) {
     } else {
       if (p.ceiling) pct = Math.min(100, ((p.attempted ?? 0) / p.ceiling) * 100);
       text.textContent = p.attempted
-        ? `Profiles read ${n(p.attempted)}${p.ceiling ? ` of ${n(p.ceiling)}` : ""} · ${n(p.located ?? 0)} located`
+        ? `Profiles read ${n(p.attempted)}${p.ceiling ? ` of ${n(p.ceiling)}` : ""} · ${(p.whole ?? 0) > 0 ? `${n(p.gained ?? 0)} gained something new` : `${n(p.located ?? 0)} located`}`
         : "Asking Rolo who to look up…";
     }
     bar.classList.toggle("indeterminate", pct === null);
@@ -206,13 +214,13 @@ function renderHint() {
   $("sync").disabled = false;
   if (e && !e.enabled) {
     enrichBtn.disabled = true;
-    enrichBtn.title = "Turn on 'Fill in locations from profiles' in Rolo → Settings → Integrations";
-    $("hint").textContent = "Locations are read one profile at a time and are off until you turn them on in Rolo.";
+    enrichBtn.title = "Turn on 'Fill in profiles' in Rolo → Settings → Integrations";
+    $("hint").textContent = "Profiles are read one at a time and are off until you turn them on in Rolo.";
   } else {
     enrichBtn.disabled = false;
     enrichBtn.title = "";
     $("hint").textContent = e && e.queued > 0
-      ? `Locations trickle in: ${n(Math.min(e.queued, e.remainingToday))} more profiles today, most important people first.`
+      ? `Profiles trickle in — place, roles, what people wrote about them: ${n(Math.min(e.queued, e.remainingToday))} more today, the firms you follow first.`
       : "";
   }
 }
@@ -439,6 +447,22 @@ $("autoSync").addEventListener("change", async (e) => {
   $("autoSyncWhen").textContent = enabled && r?.ok ? untilLabel(r.next) : "";
 });
 
+async function renderAutoEnrich() {
+  const r = await chrome.runtime.sendMessage({ type: "autoEnrichStatus" }).catch(() => null);
+  if (!r?.ok) return;
+  $("autoEnrich").checked = r.enabled;
+  $("autoEnrichWhen").textContent = r.enabled ? untilLabel(r.next) : "";
+  $("autoEnrich").title = r.enabled
+    ? "Once a day, reads the day's profiles in a LinkedIn tab — opens one in the background if none is open. Same daily cap and pacing as the button; stops loud if LinkedIn says no."
+    : "Off — profiles are read when you click.";
+}
+
+$("autoEnrich").addEventListener("change", async (e) => {
+  const enabled = e.target.checked;
+  const r = await chrome.runtime.sendMessage({ type: "setAutoEnrich", enabled }).catch(() => null);
+  $("autoEnrichWhen").textContent = enabled && r?.ok ? untilLabel(r.next) : "";
+});
+
 // ---------- data ----------
 
 async function loadStatus() {
@@ -508,7 +532,7 @@ async function refresh() {
   renderStats();
   renderRun(run);
   if (run?.status !== "running") renderHint();
-  await Promise.all([renderPage(), renderAutoSync()]);
+  await Promise.all([renderPage(), renderAutoSync(), renderAutoEnrich()]);
   // Badge is for when the popup is closed; opening it is having looked.
   if (run?.status !== "running") chrome.action.setBadgeText({ text: "" }).catch(() => {});
 }

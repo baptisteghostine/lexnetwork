@@ -35,6 +35,12 @@ export const contacts = sqliteTable(
     // location instead of retrying them forever; a re-check window lets
     // them come round again eventually.
     locationCheckedAt: integer("location_checked_at"),
+    // Last time the same enricher read this contact's whole profile —
+    // roles with their descriptions, schools, About (SPEC §9d, career
+    // history, 2026-12-18). Stamped only when LinkedIn answered with a
+    // response that carries those sections, whether or not it had any;
+    // a response that was only the top of the profile stamps nothing here.
+    careerCheckedAt: integer("career_checked_at"),
     // Last Nominatim lookup for this contact's location string (SPEC §7a
     // city placement, decision #4). Stamped on misses too, same rationale
     // as location_checked_at; cleared by imports when the location text

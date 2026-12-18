@@ -193,21 +193,30 @@ async function runSync(report) {
   return { ...done.result, stopReason, stopped: stopReason === "stopped by you", warning };
 }
 
-// ---------- profile-location enrichment (SPEC §9d) ----------
+// ---------- profile enrichment (SPEC §9d) ----------
 //
 // The connections endpoint carries no geography at all — verified against
-// a live payload, every key at every depth. Location only exists on the
-// individual profile, so it costs one request per person. That cost is the
-// entire design: this runs slowly, a capped number of profiles a day, in
+// a live payload, every key at every depth — and nothing about what a
+// person works on beyond a headline. Both exist only on the individual
+// profile, so they cost one request per person. That cost is the entire
+// design: this runs slowly, a capped number of profiles a day, in
 // priority order, so the traffic looks like someone reading LinkedIn
 // rather than a crawler emptying it.
+//
+// Since 0.5.0 one request reads the whole profile — place, roles with
+// what the person wrote under each, schools, About — and the raw answer
+// goes to Rolo, which does the reading. Which request returns a whole
+// profile is Rolo's to say (it sends the list with each batch), so when
+// LinkedIn retires one the fix is on the server. This script only ever
+// asks linkedin.com, for a path under /voyager/api/.
 
 const PROFILE_DELAY_MS = 4000; // slower than the list sync: more requests
 const ENRICH_BATCH = 10;
 
-// LinkedIn has moved this endpoint before and will again, so try the known
-// forms and remember whichever answers. Each candidate builds a URL for a
-// public identifier.
+// The top of a profile — a name, a headline, a place. What 0.4 asked for,
+// and still the fallback when no whole-profile request works. LinkedIn
+// has moved this endpoint before and will again, so try the known forms
+// and remember whichever answers.
 const PROFILE_ENDPOINTS = [
   (id) =>
     `/voyager/api/identity/dash/profiles?q=memberIdentity&memberIdentity=${encodeURIComponent(id)}&decorationId=com.linkedin.voyager.dash.deco.identity.profile.WebTopCardCore-6`,
@@ -217,39 +226,135 @@ const PROFILE_ENDPOINTS = [
 ];
 let workingEndpoint = null;
 
+/** One GET to LinkedIn's own API from its own page. Rate limiting always ends the run. */
+async function voyagerGet(path, csrf) {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: {
+      accept: "application/vnd.linkedin.normalized+json+2.1",
+      "csrf-token": csrf,
+      "x-restli-protocol-version": "2.0.0",
+    },
+  });
+  // Rate limiting is never something to route around — stop the whole run.
+  if (res.status === 429) {
+    throw new Error("LinkedIn rate-limited the request. Try again later.");
+  }
+  // Neither is a refusal: signed out (401), not allowed (403), LinkedIn's
+  // own "we think you are a robot" (999), or being sent to the sign-in
+  // page. Asking the next profile would be pushing against a closed door.
+  const refused =
+    res.status === 401 || res.status === 403 || res.status === 999 || (res.redirected && /\/(login|authwall|checkpoint)/.test(res.url));
+  if (refused || !res.ok) return { ok: false, refused, status: res.status, payload: null };
+  const payload = await res.json().catch(() => null);
+  return { ok: payload !== null && typeof payload === "object", refused: false, status: res.status, payload };
+}
+
+function refusal(status) {
+  return new Refused(
+    `LinkedIn refused the request (HTTP ${status}). The run has stopped and nothing more was asked. ` +
+      "Check that you are still signed in to LinkedIn, then try again another day."
+  );
+}
+
 async function fetchProfile(id, csrf) {
   const candidates = workingEndpoint ? [workingEndpoint] : PROFILE_ENDPOINTS;
   let lastStatus = null;
   for (const build of candidates) {
-    const res = await fetch(build(id), {
-      credentials: "include",
-      headers: {
-        accept: "application/vnd.linkedin.normalized+json+2.1",
-        "csrf-token": csrf,
-        "x-restli-protocol-version": "2.0.0",
-      },
-    });
-    // Rate limiting is never something to route around — stop the whole run.
-    if (res.status === 429) {
-      throw new Error("LinkedIn rate-limited the request. Try again later.");
-    }
-    // Neither is a refusal: signed out (401), not allowed (403), LinkedIn's
-    // own "we think you are a robot" (999), or being sent to the sign-in
-    // page. Asking the next profile would be pushing against a closed door.
-    if (res.status === 401 || res.status === 403 || res.status === 999 || (res.redirected && /\/(login|authwall|checkpoint)/.test(res.url))) {
-      throw new Refused(
-        `LinkedIn refused the request (HTTP ${res.status}). The run has stopped and nothing more was asked. ` +
-          "Check that you are still signed in to LinkedIn, then try again another day."
-      );
-    }
+    const res = await voyagerGet(build(id), csrf);
+    if (res.refused) throw refusal(res.status);
     lastStatus = res.status;
     if (!res.ok) continue;
     workingEndpoint = build;
-    return await res.json();
+    return res.payload;
   }
   // A single 404 is just a profile that moved or a member who left; only a
   // total failure across every candidate is worth reporting upward.
   return { __unreachable: lastStatus };
+}
+
+// ---------- whole profiles ----------
+
+/** How many answers in a row may lack career sections before the run says LinkedIn changed. */
+const CARD_LIMIT = 5;
+/** How many people to try every known request on before concluding none returns a whole profile. */
+const PROBE_PEOPLE = 3;
+/** After that conclusion, how long before trying again unprompted. A new list from Rolo tries at once. */
+const PROBE_AGAIN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * What is remembered between runs about the whole-profile requests:
+ * `working` is the one that returned career sections; `refused` are ones
+ * LinkedIn declined, which are never sent again; `noneAt`/`noneFor` is
+ * when every request in a given list was found not to work.
+ */
+async function requestMemory() {
+  const { profileRequests } = await chrome.storage.local.get("profileRequests");
+  return { working: null, refused: [], noneAt: null, noneFor: null, ...(profileRequests ?? {}) };
+}
+
+async function rememberRequests(memory) {
+  await chrome.storage.local.set({ profileRequests: memory });
+}
+
+/** Rolo's list, kept only to what this script will ask: a path under /voyager/api/ with a place for the id. */
+function usableRequests(list) {
+  return (Array.isArray(list) ? list : []).filter(
+    (r) =>
+      r &&
+      typeof r.key === "string" &&
+      typeof r.path === "string" &&
+      r.path.startsWith("/voyager/api/") &&
+      !r.path.includes("..") &&
+      r.path.includes("{id}")
+  );
+}
+
+/**
+ * Ask for one person's whole profile and hand the answer to Rolo.
+ *  - { kind: "full", ack }      Rolo read a profile with its career sections.
+ *  - { kind: "card", ack }      LinkedIn answered with only the top of the profile.
+ *  - { kind: "unanswered" }     no request got an answer for this person.
+ * Throws Refused when LinkedIn declines, Stopped on Stop.
+ */
+async function readWhole(id, csrf, requests, memory, statuses) {
+  const proven = requests.find((r) => r.key === memory.working) ?? null;
+  const order = proven ? [proven] : requests.filter((r) => !memory.refused.includes(r.key));
+  let card = null;
+  let lastStatus = null;
+  let first = true;
+  for (const req of order) {
+    if (!first) await sleep(PROFILE_DELAY_MS);
+    first = false;
+    const res = await voyagerGet(req.path.split("{id}").join(encodeURIComponent(id)), csrf);
+    if (res.refused) {
+      // A request that never worked and was declined is not sent again.
+      // One that did work means the session was declined, not the request.
+      if (!proven) {
+        memory.refused = [...new Set([...memory.refused, req.key])];
+        await rememberRequests(memory);
+      }
+      throw refusal(res.status);
+    }
+    lastStatus = res.status;
+    statuses.set(req.key, res.ok ? "answered without career sections" : `HTTP ${res.status}`);
+    if (!res.ok) continue;
+    const ack = await chrome.runtime.sendMessage({ type: "enrichProfile", publicIdentifier: id, payload: res.payload });
+    if (!ack?.ok) throw new Error(ack?.error ?? "Rolo rejected the profile.");
+    if (ack.shape === "full") {
+      statuses.set(req.key, "whole profile");
+      if (memory.working !== req.key) {
+        memory.working = req.key;
+        memory.noneAt = null;
+        memory.noneFor = null;
+        await rememberRequests(memory);
+      }
+      return { kind: "full", ack };
+    }
+    card = { ack, payload: res.payload };
+  }
+  if (card) return { kind: "card", ack: card.ack, payload: card.payload };
+  return { kind: "unanswered", status: lastStatus };
 }
 
 async function runEnrich(report) {
@@ -263,6 +368,22 @@ async function runEnrich(report) {
   let located = 0;
   let attempted = 0;
   let warning = null;
+  // Whole profiles read, how many of them changed something in Rolo, and
+  // how many roles they carried between them.
+  let whole = 0;
+  let gained = 0;
+  let roles = 0;
+
+  const memory = await requestMemory();
+  // "career": one request for the whole profile. "places": the top card
+  // only, as before 0.5 — used when Rolo is older, or no request works.
+  let mode = "career";
+  const statuses = new Map();
+  // People for whom every request answered without career sections.
+  let probed = 0;
+  // Under a request that has worked: answers without career sections,
+  // held until a whole profile proves the request still works.
+  let cards = [];
 
   // Everything the extension has learned but not yet handed back. Flushed
   // after each batch, and on Stop — a checked profile must be stamped
@@ -271,13 +392,25 @@ async function runEnrich(report) {
   // Profiles that gave no answer, held back until it is clear whether
   // that was about them or about LinkedIn (see UNREACHABLE_LIMIT).
   let unanswered = [];
+  // Profiles to mark as looked at with nothing found (a member who left,
+  // a profile that shows this account only its top).
+  let missing = [];
   const flush = async () => {
+    if (missing.length > 0) {
+      const ack = await chrome.runtime.sendMessage({ type: "enrichMissing", identifiers: missing });
+      missing = [];
+      if (!ack?.ok) throw new Error(ack?.error ?? "Rolo rejected the results.");
+    }
     if (pending.length === 0) return;
     const ack = await chrome.runtime.sendMessage({ type: "enrichResult", results: pending });
     pending = [];
     if (!ack?.ok) throw new Error(ack?.error ?? "Rolo rejected the results.");
     located += ack.summary?.located ?? 0;
     if (ack.warning) warning = ack.warning;
+  };
+  const markChecked = (list) => {
+    if (mode === "career") missing.push(...list.map((u) => u.publicIdentifier));
+    else pending.push(...list);
   };
 
   // Asked in this run and got no answer. Rolo offers them again (they are
@@ -289,8 +422,10 @@ async function runEnrich(report) {
   // who left — and are marked as checked. If it answered for nobody, the
   // run proved nothing about them.
   const settle = () => {
+    if (cards.length > 0 && whole > 0) missing.push(...cards);
+    cards = [];
     if (unanswered.length === 0) return;
-    if (answered > 0) pending.push(...unanswered);
+    if (answered > 0) markChecked(unanswered);
     else {
       warning =
         warning ??
@@ -298,18 +433,47 @@ async function runEnrich(report) {
     }
     unanswered = [];
   };
+  const finish = (extra) => {
+    // Ten whole profiles and not one role between them is a reader that
+    // stopped matching, not ten people without a career.
+    if (!warning && whole >= 10 && roles === 0) {
+      warning =
+        `None of the ${whole} profiles read carried any experience. That is more likely a change in LinkedIn's response than a coincidence — Rolo's reader needs an update.`;
+    }
+    return { attempted, located, whole, gained, roles, mode, warning, ...extra };
+  };
 
   for (;;) {
     if (stopRequested) {
       settle();
       await flush();
-      return { attempted, located, stopReason: "stopped by you", stopped: true, warning };
+      return finish({ stopReason: "stopped by you", stopped: true });
     }
     const batch = await chrome.runtime.sendMessage({
       type: "enrichNext",
       batchSize: ENRICH_BATCH,
+      career: mode === "career",
     });
     if (!batch?.ok) throw new Error(batch?.error ?? "Rolo wouldn't hand out work.");
+    const requests = usableRequests(batch.requests);
+    if (mode === "career") {
+      const listKey = requests.map((r) => r.key).join(",");
+      if (!batch.career || requests.length === 0) {
+        // A Rolo from before whole profiles: places only, as it expects.
+        mode = "places";
+        continue;
+      }
+      if (memory.working && !requests.some((r) => r.key === memory.working)) memory.working = null;
+      if (!memory.working && memory.noneFor === listKey && memory.noneAt && Date.now() - memory.noneAt < PROBE_AGAIN_MS) {
+        // Every request in this list was tried recently and none returned
+        // a whole profile. Not asked again until the list changes.
+        warning =
+          warning ??
+          "Career history is not being read: none of the requests Rolo knows returns it from LinkedIn at the moment. Places are still filled in. Rolo needs an update — nothing is wrong on your side.";
+        mode = "places";
+        continue;
+      }
+    }
     const offered = batch.profiles ?? [];
     const profiles = offered.filter((p) => !tried.has(p.publicIdentifier));
     const queued = batch.queued ?? 0;
@@ -320,16 +484,13 @@ async function runEnrich(report) {
     if (profiles.length === 0) {
       settle();
       await flush();
-      return {
-        attempted,
-        located,
+      return finish({
         queued,
         stopReason:
           offered.length === 0 && queued > 0
             ? "today's budget is spent — it picks up again tomorrow"
             : "every contact has been checked",
-        warning,
-      };
+      });
     }
     // How far this run can go: what's queued, bounded by today's budget
     // (which already excludes this batch, hence adding it back).
@@ -337,38 +498,99 @@ async function runEnrich(report) {
 
     for (const p of profiles) {
       if (stopRequested) break;
-      let payload;
+      let outcome;
       try {
-        payload = await fetchProfile(p.publicIdentifier, csrf);
+        if (mode === "career") {
+          outcome = await readWhole(p.publicIdentifier, csrf, requests, memory, statuses);
+        } else {
+          const payload = await fetchProfile(p.publicIdentifier, csrf);
+          outcome = payload?.__unreachable ? { kind: "unanswered", status: payload.__unreachable } : { kind: "place", payload };
+        }
       } catch (err) {
+        if (err instanceof Stopped) break;
         // Hand back what was really learned before stopping; the profile
         // that was refused is not among it, so Rolo offers it again.
+        settle();
         await flush().catch(() => {});
         throw err;
       }
-      if (payload?.__unreachable) {
+      tried.add(p.publicIdentifier);
+
+      if (outcome.kind === "unanswered") {
         // One profile that does not answer is a member who left. Several
         // in a row is LinkedIn no longer answering this request at all:
         // stop, and do not mark any of them as checked — that would put
         // them out of reach for months on the strength of an error.
-        tried.add(p.publicIdentifier);
         unanswered.push({ publicIdentifier: p.publicIdentifier, location: null });
         if (unanswered.length >= UNREACHABLE_LIMIT) {
+          if (mode === "career" && memory.working) {
+            // The request that used to work no longer answers: look again next time.
+            memory.working = null;
+            await rememberRequests(memory);
+          }
           await flush().catch(() => {});
           throw new Refused(
-            `LinkedIn did not answer ${unanswered.length} profile requests in a row (HTTP ${payload.__unreachable}). ` +
+            `LinkedIn did not answer ${unanswered.length} profile requests in a row (HTTP ${outcome.status}). ` +
               "The run has stopped. Those contacts were not marked as checked. If this keeps happening, LinkedIn has changed something and the extension needs an update."
           );
         }
-      } else {
+      } else if (outcome.kind === "place") {
         // An answer proves the ones before it were one-offs.
         answered += 1;
-        pending.push(...unanswered);
+        markChecked(unanswered);
         unanswered = [];
-        pending.push({ publicIdentifier: p.publicIdentifier, location: extractLocationFrom(payload) });
+        pending.push({ publicIdentifier: p.publicIdentifier, location: extractLocationFrom(outcome.payload) });
+      } else if (outcome.kind === "full") {
+        answered += 1;
+        markChecked(unanswered);
+        unanswered = [];
+        // …and that the answers without career sections were about those people.
+        missing.push(...cards);
+        cards = [];
+        whole += 1;
+        if (outcome.ack.gained) gained += 1;
+        roles += outcome.ack.read?.roles ?? 0;
+        if (outcome.ack.read?.location) located += 1;
+      } else if (memory.working) {
+        // "card" from a request that has returned whole profiles: this
+        // person's profile shows this account only its top — or LinkedIn
+        // changed the answer for everyone. Held until the next whole one.
+        answered += 1;
+        cards.push(p.publicIdentifier);
+        if (cards.length >= CARD_LIMIT) {
+          memory.working = null;
+          await rememberRequests(memory);
+          await chrome.runtime
+            .sendMessage({ type: "enrichUnreadable", payload: outcome.payload, detail: `${CARD_LIMIT} answers in a row carried no career sections.` })
+            .catch(() => {});
+          cards = [];
+          await flush().catch(() => {});
+          throw new Refused(
+            `The last ${CARD_LIMIT} profiles came back without any career sections. The run has stopped and those contacts were not marked as read. ` +
+              "LinkedIn has probably changed its answer; Rolo has kept what the answer looked like so it can be fixed."
+          );
+        }
+      } else {
+        // "card" while no request is proven: every request was tried on
+        // this person and none returned career sections.
+        answered += 1;
+        probed += 1;
+        if (probed >= PROBE_PEOPLE) {
+          const detail = [...statuses.entries()].map(([k, v]) => `${k}: ${v}`).join("; ");
+          await chrome.runtime.sendMessage({ type: "enrichUnreadable", payload: outcome.payload, detail }).catch(() => {});
+          memory.noneAt = Date.now();
+          memory.noneFor = requests.map((r) => r.key).join(",");
+          await rememberRequests(memory);
+          warning =
+            `Career history could not be read: LinkedIn answered, but none of the requests Rolo knows returned it (${detail}). ` +
+            "Places are still filled in. Rolo has kept what the answers looked like; it needs an update — nothing is wrong on your side.";
+          mode = "places";
+          attempted += 1;
+          break;
+        }
       }
       attempted += 1;
-      const progress = { attempted, located, queued, ceiling };
+      const progress = { attempted, located, whole, gained, queued, ceiling };
       report(progress);
       await setRun({ progress });
       try {
@@ -380,7 +602,7 @@ async function runEnrich(report) {
     }
 
     await flush();
-    const progress = { attempted, located, queued, ceiling };
+    const progress = { attempted, located, whole, gained, queued, ceiling };
     report(progress);
     await setRun({ progress });
   }

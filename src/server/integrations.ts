@@ -10,6 +10,7 @@ import { requireAuth } from "@/lib/auth";
 import { clampDailyCap } from "@/lib/linkedin/enrich";
 import {
   dailyCap,
+  careerCounts,
   enrichCandidates,
   enrichEnabled,
   linkedInLocationCounts,
@@ -130,6 +131,10 @@ export type EnrichStatus = {
   /** How many of those already have a location — the map's fill level. */
   located: number;
   linkedInContacts: number;
+  /** Whole profiles read so far, and what they gave (SPEC §9d, 2026-12-18). */
+  profilesRead: number;
+  withCareerHistory: number;
+  withRoleDescriptions: number;
 };
 
 export type GeocodeStatus = {
@@ -207,6 +212,7 @@ function enrichStatusNow(): EnrichStatus {
     queued: enrichCandidates(Date.now()).length,
     located: counts.located,
     linkedInContacts: counts.total,
+    ...(({ profilesRead, withCareerHistory, withRoleDescriptions }) => ({ profilesRead, withCareerHistory, withRoleDescriptions }))(careerCounts()),
   };
 }
 

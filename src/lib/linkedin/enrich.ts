@@ -1,4 +1,5 @@
-// Profile-location enrichment (SPEC §9d). Pure — no DB, no network.
+// Profile enrichment (SPEC §9d): the place, and since 2026-12-18 the
+// career history, of people already in Rolo. Pure — no DB, no network.
 //
 // Why this exists at all: LinkedIn's connections endpoint carries no
 // geography. Verified against a live payload on 2026-08-23 — every key in
@@ -42,22 +43,74 @@ export type EnrichCandidate = {
   hasCadence: boolean;
   lastInteractionAt: number | null;
   createdAt: number;
+  /** In a live outreach campaign (SPEC §16). */
+  inCampaign?: boolean;
+  /** Works at a firm the owner follows: one with a tier, or one a campaign reaches. */
+  atTrackedFirm?: boolean;
+  /** Their title does not say what they work on — see `isPlainTitle`. */
+  plainTitle?: boolean;
+  /** A change of employer was detected after their profile was last read. */
+  movedSinceRead?: boolean;
 };
 
 /**
- * Queue order: starred, then anyone on a keep-in-touch cadence, then most
+ * Words a title can be made of without saying what the person works on:
+ * rank, the function, the product. "Investment Banking Analyst" and
+ * "Executive Director" are plain; "TMT M&A Analyst" and "Software
+ * Investor" are not — a sector word is left over.
+ */
+const PLAIN_TITLE_WORDS = new Set(
+  (
+    "analyst associate senior junior vice president vp svp avp evp director executive managing md ed partner principal head lead " +
+    "of the and at in for intern internship summer winter spring autumn off cycle offcycle incoming graduate trainee apprentice " +
+    "investment investments investor investing banking banker bank ib ibd m a ma mergers acquisitions corporate finance financial " +
+    "advisory advisor adviser professional team member group division department global emea europe european uk london " +
+    "private equity pe growth capital markets manager officer chief consultant specialist staff employee student candidate"
+  ).split(" ")
+);
+
+/**
+ * Whether a title leaves open what the person actually works on. An
+ * empty title is plain; so is one made only of rank and function words.
+ * This is what puts someone at the front of the queue: their profile's
+ * role description is the only place the answer is.
+ */
+export function isPlainTitle(title: string | null | undefined): boolean {
+  const words = (title ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return words.every((w) => PLAIN_TITLE_WORDS.has(w) || /^\d+$/.test(w));
+}
+
+/** 2 = a followed firm and a plain title, 1 = a followed firm, 0 = neither. */
+function focus(c: EnrichCandidate): number {
+  return c.atTrackedFirm ? (c.plainTitle ? 2 : 1) : 0;
+}
+
+/**
+ * Queue order: starred, then anyone on a keep-in-touch cadence, then
+ * people in a live campaign; then people at the firms the owner follows —
+ * those whose title does not say what they work on first, since their
+ * profile is the only place it is said (owner request 2026-12-18); then
+ * anyone who changed employer since their profile was read; then most
  * recently interacted with, then newest contact.
  *
- * The point is that the map earns its keep on day one. Filling in 2000
- * people alphabetically would mean three weeks of a half-drawn map that
- * tells the owner nothing; filling in the ~100 people they actually track
- * means the first morning's map is already the one they'd want.
+ * The point is that the result earns its keep on day one. Filling in 2000
+ * people alphabetically would mean three weeks of nothing the owner can
+ * use; filling in the people they track and the firms they are aiming at
+ * means the first morning's searches already find them.
  */
 export function rankCandidates(candidates: EnrichCandidate[]): EnrichCandidate[] {
   return [...candidates].sort(
     (a, b) =>
       Number(b.starred) - Number(a.starred) ||
       Number(b.hasCadence) - Number(a.hasCadence) ||
+      Number(b.inCampaign ?? false) - Number(a.inCampaign ?? false) ||
+      focus(b) - focus(a) ||
+      Number(b.movedSinceRead ?? false) - Number(a.movedSinceRead ?? false) ||
       (b.lastInteractionAt ?? 0) - (a.lastInteractionAt ?? 0) ||
       b.createdAt - a.createdAt ||
       a.contactId - b.contactId

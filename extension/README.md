@@ -1,7 +1,8 @@
 # Rolo LinkedIn Sync (browser extension)
 
 Syncs your own LinkedIn connections into your self-hosted Rolo — including
-the **locations** LinkedIn omits from its export ZIP.
+the **locations**, **roles and what people wrote about them** that
+LinkedIn's connection list and export ZIP leave out.
 
 ## Why this exists as an extension
 
@@ -101,6 +102,36 @@ Rolo and the thread header links to their profile, they're added first;
 if it doesn't, the popup says to open their profile and add them.
 Scroll further up the thread before logging to include older messages.
 
+### Filling in profiles (0.5.0)
+
+The connections list carries a name and a headline. Where someone is,
+the roles they have held and what they wrote under each, their schools
+and their About text are on their profile — one request per person.
+Turn on **Fill in profiles** in Rolo (Settings → Integrations), then
+press **Fill in profiles** in the popup. It reads up to the day's cap
+(100 by default), four seconds apart, and stops. Rolo decides the order:
+people you are working with, then the firms you follow — people whose
+title does not say what they work on first — then everyone else.
+
+The extension does not read the answers; it hands each one to Rolo,
+which does. Rolo also names the request to use, so when LinkedIn changes
+it the fix is on the server and you do not need to reload anything. The
+first time, the extension tries the requests Rolo names in order and
+remembers the one that returns a whole profile.
+
+What it tells you when it is done: *Asked for 100 profiles · 97 read in
+full · 81 gained something new · 412 roles between them.* If it says
+career history could not be read, LinkedIn answered but not with what
+Rolo expected: places are still filled in, Rolo has kept what the answer
+looked like (no names, no text), and the fix is on the server. If
+LinkedIn refuses a request, the run stops at once and that request is
+not sent again.
+
+Tick **Fill in profiles daily on its own** to have this run once a day
+without you — in a LinkedIn tab if one is open, otherwise a background
+tab it closes again. The daily cap is Rolo's, so the daily run reads
+what one click would have. Off by default.
+
 ### Weekly on its own
 
 Tick **Sync weekly on its own** in the popup and the extension runs the
@@ -123,13 +154,13 @@ bigger ask than answering a click.
   the buttons.
 - **Connections** — how many LinkedIn contacts Rolo holds, and the last
   sync: when, and what it changed (`+12 new, 40 updated`).
-- **Locations** — how full the map is (`412 / 2,180`), how many are queued,
-  and how much of today's budget is left. Says *off in Rolo settings*
-  until you turn the trickle on.
+- **Profiles** — how many have been read in full (`412 / 2,180 read`),
+  how many are queued, and how much of today's budget is left. Says *off
+  in Rolo settings* until you turn the trickle on.
 - **Stop** — replaces the action buttons while a run is going. Stopping a
   connection sync still imports the pages already fetched (imports only
   ever add or update, so a partial list is just a shorter one). Stopping
-  the location trickle hands back the profiles already read so they're
+  the profile trickle hands back the profiles already read so they're
   stamped, not re-offered tomorrow.
 - **Badge** — page count while running, `✓` when it lands, `!` when it
   didn't, `■` when you stopped it. Cleared when you open the popup.
