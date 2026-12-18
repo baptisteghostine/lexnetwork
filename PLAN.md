@@ -967,7 +967,24 @@ the owner; see that section before revisiting them.
     members, shareholders and contributors were added — and what covers
     the wordings it does not know is that a two-firm headline is never
     corrected without asking and the owner's answer stands.
-  - **Verified:** `npm run check` clean with 1,421 unit tests (1,336
+  - **Dashes, after the first look at the live result** (owner
+    request): "Lazard - Global Head Natural Resources…" stood as a
+    company. One function, `firmOf`, now says what the firm is: a
+    description of three words or more after a spaced dash is cut; an
+    acronym keeps its full name ("AFD - Agence Française de
+    Développement"), a short tail stays ("HPS - BlackRock"), a hyphen is
+    never a dash. Written against the company texts actually in the
+    owner's Rolo. A headline with no "at" ("Citi - TMT") is still not
+    read by position; the one firm Rolo already knows among its parts
+    is offered under "Employers to check". The boot pass is versioned
+    and runs once more for this.
+  - **Live, 2026-12-18 after the deploy:** job-change cards shown on
+    Today 567 → 12; companies carrying the rest of a headline 354 → 8;
+    the two people the owner named are filed under Lazard; "TMT" finds
+    17 (14 before), all still from headlines and titles — no profile
+    had been read yet. The server's automatic deploy did not run; the
+    owner deployed by hand.
+  - **Verified:** `npm run check` clean with 1,435 unit tests (1,336
     before); Playwright 49 of 49 (6 new: the extension's worker and page
     script as shipped, in a real browser against a stand-in for
     LinkedIn — the working request found and remembered, no request

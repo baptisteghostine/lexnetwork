@@ -3,7 +3,7 @@
 // engine applies plans; this file never touches the DB.
 
 import type { LinkedInConnection } from "@/lib/imports/linkedin";
-import { HEADLINE_SEGMENT, legacySplitHeadline, readHeadline } from "@/lib/linkedin/voyager";
+import { firmOf, legacySplitHeadline, readHeadline } from "@/lib/linkedin/voyager";
 
 export type LinkedInScalarField =
   | "first_name"
@@ -59,12 +59,12 @@ export function normalizeForChange(
  * (SPEC §5, 2026-12-18). A company cut from a headline often carries more
  * than the firm — "Luminance | Legal-Grade™ AI", "Dawn Capital & Founder
  * of AI Engine" — and the extra words change far more often than the job
- * does. The key is the part before the first " | ", with "&" and "and"
+ * does. The key is the firm (`firmOf`: the part before the first " | ",
+ * and before a dash that introduces a description), with "&" and "and"
  * alike and punctuation gone.
  */
 export function houseKey(value: string): string {
-  const first = value.split(HEADLINE_SEGMENT)[0] ?? value;
-  return normalizeForChange("company", first)
+  return normalizeForChange("company", firmOf(value))
     .replace(/&/g, " and ")
     .replace(/[^\p{L}\p{N} ]+/gu, " ")
     .replace(/\s+/g, " ")
@@ -202,9 +202,9 @@ export function planConnection(
       // The same firm said with other words (SPEC §5): never a move, and
       // not a conflict with what the owner typed either. An import's own
       // text is tidied only when it still carries the rest of a headline
-      // ("Goldman Sachs | INSEAD MBA"); a fuller name is never traded for
+      // ("Goldman Sachs | INSEAD MBA", "Lazard - Global Head of …"); a fuller name is never traded for
       // a shorter one.
-      const carriesTail = stored.split(HEADLINE_SEGMENT)[0].trim() !== stored.trim();
+      const carriesTail = firmOf(stored) !== stored.trim();
       if (carriesTail && (source === undefined || source === "linkedin")) {
         plan.writes.push({ field, value: inc });
       }

@@ -9,8 +9,8 @@
 // the misreading can be undone exactly where both halves came from one
 // headline. Anything short of that is a question for the owner, not a fix.
 
-import { sameHouse } from "@/lib/imports/linkedin-plan";
-import { HEADLINE_SEGMENT, readHeadline } from "@/lib/linkedin/voyager";
+import { houseKey, sameHouse } from "@/lib/imports/linkedin-plan";
+import { firmOf, HEADLINE_SEGMENT, headlineParts, readHeadline, saysLeft } from "@/lib/linkedin/voyager";
 
 export type EmployerEvidence = {
   title: string | null;
@@ -74,7 +74,7 @@ function firmNamedIn(title: string, firms: KnownFirm[]): string | null {
  * now, when that differs from the stored company. Null when the two
  * agree, when there is nothing to read, or when the owner set the company.
  */
-export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []): EmployerReading | null {
+export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = [], knownEmployers: KnownFirm[] = []): EmployerReading | null {
   if (e.companyOwned) return null;
   const company = e.company?.replace(/\s+/g, " ").trim() || null;
   const title = e.title?.replace(/\s+/g, " ").trim() || null;
@@ -96,15 +96,23 @@ export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []
     }
   }
 
-  // (2) The company still carries the rest of a headline: "Goldman Sachs | INSEAD MBA | CFA".
+  // (2) The company still carries more than the firm: the rest of a
+  // headline after a bar ("Goldman Sachs | INSEAD MBA | CFA"), or a
+  // description after a dash ("Lazard - Global Head of Natural
+  // Resources"). From a headline it is cut. From anywhere else a bar is
+  // a question for the owner, and a dash is left alone: firms' own pages
+  // carry names like that, and the export file gives them as they are.
   if (company) {
-    const head = company.split(HEADLINE_SEGMENT)[0]?.trim() ?? "";
+    const head = firmOf(company);
     if (head && head !== company) {
-      return {
-        kind: e.companyFromHeadline ? "fix" : "check",
-        company: head,
-        because: `“${company}” is a firm followed by the rest of a headline.`,
-      };
+      const afterBar = (company.split(HEADLINE_SEGMENT)[0] ?? company).trim() !== company;
+      if (e.companyFromHeadline || afterBar) {
+        return {
+          kind: e.companyFromHeadline ? "fix" : "check",
+          company: head,
+          because: `“${company}” is a firm followed by ${afterBar ? "the rest of a headline" : "a description"}.`,
+        };
+      }
     }
   }
 
@@ -134,6 +142,27 @@ export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []
           ? `The headline mentions ${named}, but the employer recorded is “${company}”.`
           : `The headline mentions ${named} and no employer is recorded.`,
       };
+    }
+  }
+  // (5) No employer, and a headline with no "at" whose parts are set
+  // apart by bars or dashes — "Citi - TMT", "Director - Technology M&A -
+  // Houlihan Lokey". Where the firm sits cannot be told from the
+  // wording; only that one part is, word for word, a firm other people
+  // in Rolo already work at. One such firm: offered. Two, or none: nothing.
+  if (title && company === null && knownEmployers.length > 0 && readHeadline(title).company === null) {
+    const parts = headlineParts(title);
+    if (parts.length >= 2) {
+      const byKey = new Map(knownEmployers.map((f) => [houseKey(f.name), f.name] as const));
+      const named = new Set<string>();
+      for (const part of parts) {
+        if (saysLeft(part)) continue;
+        const firm = byKey.get(houseKey(part));
+        if (firm) named.add(firm);
+      }
+      if (named.size === 1) {
+        const [firm] = [...named];
+        return { kind: "check", company: firm, because: `The headline names ${firm}, where other people in Rolo work, and no employer is recorded.` };
+      }
     }
   }
   return null;

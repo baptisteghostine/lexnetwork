@@ -27,7 +27,7 @@ import {
 } from "@/lib/imports/linkedin";
 import { parseCsv } from "@/lib/imports/csv";
 import { PROFILE_SOURCE, sameEmployer } from "@/lib/linkedin/profile-sections";
-import { HEADLINE_SEGMENT } from "@/lib/linkedin/voyager";
+import { firmOf } from "@/lib/linkedin/voyager";
 import {
   isBaselineRun,
   normalizeForChange,
@@ -280,7 +280,7 @@ function upsertWorkHistory(
     // The same house under a plainer name ("Goldman Sachs" where the row
     // still says "Goldman Sachs | INSEAD MBA"): the headline's own row
     // takes the spelling the contact now has.
-    if (same.source === SOURCE && normalized.length < same.companyNormalized.length && same.company.split(HEADLINE_SEGMENT)[0].trim() !== same.company.trim()) {
+    if (same.source === SOURCE && normalized.length < same.companyNormalized.length && firmOf(same.company) !== same.company.trim()) {
       db.update(workHistory)
         .set({ company: row.company, companyNormalized: normalized })
         .where(eq(workHistory.id, same.id))

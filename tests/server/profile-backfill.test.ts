@@ -566,6 +566,43 @@ describe("employers a headline was misread into", () => {
     expect(repair.employersToCheck().items).toMatchObject([{ contactId: id, company: "Fund A" }]);
   });
 
+  it("reads what is stored again when the reader learns about dashes, and only cuts what is a description", async () => {
+    // The pass has run before, as it had on the owner's Rolo, without the dash rule.
+    ins("settings", { key: "repairs.headline_employers", value: JSON.stringify({ at: NOW - DAY, fixed: 300, toCheck: 4 }) });
+    const lazard = person("Md Dash", "md-dash", "Managing Director", "Lazard - Global Head Natural Resources Investment Banking; Co-Head of European Energy");
+    const afd = person("Acronym Name", "acronym-name", "Country Director - Peru", "AFD - Agence Française de Développement");
+    const short = person("Short Tail", "short-tail", "Associate", "HPS - BlackRock");
+    const fromFile = person("From File", "from-file", "Senior Director", "Insight Partners - Venture Capital & Private Equity", {}, "zip");
+    const hyphen = person("Hyphen Name", "hyphen-name", "Consultant", "Simon-Kucher");
+    for (let i = 0; i < 3; i++) person(`Citi Person ${i}`, `citi-${i}`, "Analyst", "Citi");
+    const noAt = person("No At", "no-at", "Citi - TMT", null);
+    const noFirm = person("No Firm", "no-firm", "Vice President - Technology M&A", null);
+
+    expect(repair.repairHeadlineEmployersOnce()).toMatchObject({ fixed: 1 });
+    expect(rows("SELECT id, company FROM contacts WHERE id IN (?, ?, ?, ?, ?, ?, ?) ORDER BY id", lazard, afd, short, fromFile, hyphen, noAt, noFirm)).toEqual([
+      { id: lazard, company: "Lazard" },
+      { id: afd, company: "AFD - Agence Française de Développement" },
+      { id: short, company: "HPS - BlackRock" },
+      { id: fromFile, company: "Insight Partners - Venture Capital & Private Equity" },
+      { id: hyphen, company: "Simon-Kucher" },
+      // Never written on a guess about where the firm sits in the line…
+      { id: noAt, company: null },
+      { id: noFirm, company: null },
+    ]);
+    // …offered instead, for the one whose headline names a firm three people already work at.
+    expect(repair.employersToCheck().items.map((f) => [f.contactId, f.company])).toEqual([[noAt, "Citi"]]);
+    // The same firm, so no line on the timeline and no card; the work-history row followed.
+    expect(rows("SELECT id FROM contact_changes")).toEqual([]);
+    expect(rows("SELECT company FROM work_history WHERE contact_id = ?", lazard)).toEqual([{ company: "Lazard" }]);
+    // Counted with what earlier passes corrected, and not run a third time.
+    expect(repair.lastEmployerRepair()).toMatchObject({ fixed: 301, version: 2 });
+    expect(repair.repairHeadlineEmployersOnce()).toBeNull();
+    // The owner's click is what files them.
+    expect(repair.acceptEmployer(noAt, "Citi")).toEqual({ ok: true });
+    expect(search({ company: "Citi" }).total).toBe(4);
+    expect(search({ company: "Lazard" }).contacts.map((c) => c.id)).toEqual([lazard]);
+  });
+
   it("the owner's click sets the employer as their own word", () => {
     const zip = person("From The Export", "zip", "Consultant @ ClientCo | on assignment", "Accenture", {}, "zip");
     expect(repair.acceptEmployer(zip, "Somewhere Else")).toMatchObject({ ok: false });

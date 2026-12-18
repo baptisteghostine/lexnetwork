@@ -160,6 +160,53 @@ export function parseConnectionsResponse(payload: unknown): ConnectionsPage {
  */
 export const HEADLINE_SEGMENT = /\s+(?:\|+|•|·|\/\/)\s+/;
 
+/** A dash set off by spaces: "Lazard - Global Head of …". Never a hyphen inside a name ("Simon-Kucher"). */
+const SPACED_DASH = /\s+[-–—]\s+/;
+
+/**
+ * The firm in a company text that may carry more than the firm (owner
+ * request 2026-12-18, after "Lazard - Global Head Natural Resources
+ * Investment Banking; Co-Head of …" stood as a company).
+ *
+ * What follows the first " | " is never the firm. What follows a spaced
+ * dash is cut only when it reads as a description — three words or more
+ * — and the name before it is not a bare acronym: in "AFD - Agence
+ * Française de Développement" or "EPFL - Swiss Federal Institute of
+ * Technology" the long half is the real name, and "Crédit Agricole -
+ * CIB", "HPS - BlackRock" and "RAISE - Private Equity" are short enough
+ * to be part of how the firm is called. Those are all left as they are.
+ */
+export function firmOf(company: string): string {
+  const head = (company.split(HEADLINE_SEGMENT)[0] ?? company).trim();
+  const dash = SPACED_DASH.exec(head);
+  if (!dash) return head;
+  const firm = head.slice(0, dash.index).trim();
+  const tail = head.slice(dash.index + dash[0].length).trim();
+  if (!firm || tail.split(/\s+/).length < 3) return head;
+  // One token with no lower-case letters, or three capitals or more ("AIChE"): an acronym.
+  const acronym = !/\s/.test(firm) && (!/\p{Ll}/u.test(firm) || (firm.match(/\p{Lu}/gu) ?? []).length >= 3);
+  return acronym ? head : firm;
+}
+
+/** Whether a name is plainly a place of study. */
+export function looksLikeSchool(name: string): boolean {
+  return SCHOOL.test(name);
+}
+
+/** Whether a headline part says the firm it names is one they left: "Ex-Oracle", "Former Analyst at …". */
+export function saysLeft(part: string): boolean {
+  return LEFT_ROLE.test(part.trim()) || PAST_ROLE.test(part.trim());
+}
+
+/** The parts of a headline or title, by bar and by spaced dash. */
+export function headlineParts(text: string): string[] {
+  return text
+    .split(HEADLINE_SEGMENT)
+    .flatMap((p) => p.split(SPACED_DASH))
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
 /** "Former Associate at PPF": said outright, the firm named is one they left. */
 const LEFT_ROLE = /^(former|formerly|previously|prev\.?|past)\b/i;
 /** Weaker signs of the same, which only decide between several parts: "Ex-Analyst at X", "Alumnus at Y". */
@@ -233,7 +280,8 @@ export function readHeadline(headline: string | null): HeadlineReading {
     const match = [...part.matchAll(/\s+(?:at|@)\s+/gi)].pop();
     if (!match || match.index === undefined) continue;
     const role = part.slice(0, match.index).trim();
-    const company = part.slice(match.index + match[0].length).trim();
+    // "… at Lazard - Global Head of Natural Resources": the firm, not its description.
+    const company = firmOf(part.slice(match.index + match[0].length).trim());
     if (!role || !company || LEFT_ROLE.test(role)) continue;
     const kind: Candidate["kind"] = PAST_ROLE.test(role)
       ? "past"

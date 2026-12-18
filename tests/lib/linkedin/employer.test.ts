@@ -103,6 +103,44 @@ describe("readEmployer — only the owner can say", () => {
   });
 });
 
+describe("readEmployer — dashes (owner request 2026-12-18)", () => {
+  const known = [{ name: "Citi" }, { name: "Houlihan Lokey" }, { name: "Perella Weinberg" }, { name: "Microsoft" }, { name: "Advent International" }];
+  const noEmployer = (title: string) => readEmployer(fromHeadline(title, null), [], known);
+
+  it("cuts a description off a company that came from a headline", () => {
+    expect(readEmployer(fromHeadline("Managing Director", "Lazard - Global Head Natural Resources Investment Banking; Co-Head of European Energy"))).toMatchObject({ kind: "fix", company: "Lazard" });
+    expect(readEmployer(fromHeadline("Managing Director", "Lazard"))).toBeNull();
+  });
+
+  it("leaves a dashed name alone when it is an acronym's full name, a short one, or the export file's", () => {
+    expect(readEmployer(fromHeadline("Country Director - Peru", "AFD - Agence Française de Développement"))).toBeNull();
+    expect(readEmployer(fromHeadline("Associate", "HPS - BlackRock"))).toBeNull();
+    // A firm's own page can be called this; the export file gives it as it is, and nobody is asked about it.
+    expect(readEmployer({ ...fromHeadline("Senior Director", "Insight Partners - Venture Capital & Private Equity"), companyFromHeadline: false })).toBeNull();
+    // (A bar from the export file is still a question, as before.)
+    expect(readEmployer({ ...fromHeadline("Analyst", "Acme | Group Strategy"), companyFromHeadline: false })).toMatchObject({ kind: "check", company: "Acme" });
+  });
+
+  it("offers the one firm Rolo already knows among a headline's parts, wherever it sits — and only offers", () => {
+    expect(noEmployer("Citi - TMT")).toMatchObject({ kind: "check", company: "Citi" });
+    expect(noEmployer("Director - Technology M&A - Houlihan Lokey")).toMatchObject({ kind: "check", company: "Houlihan Lokey" });
+    expect(noEmployer("Partner - Financials & Technology - Perella Weinberg")).toMatchObject({ kind: "check", company: "Perella Weinberg" });
+    expect(noEmployer("TMT Investment Banking Analyst | Advent International | LBS MFA23’")).toMatchObject({ kind: "check", company: "Advent International" });
+  });
+
+  it("offers nothing when no part is a known firm, when two are, or when the firm is one they left", () => {
+    expect(noEmployer("Vice President - Technology M&A")).toBeNull();
+    expect(noEmployer("Executive Director - Tech / Software M&A")).toBeNull();
+    expect(noEmployer("Citi - Houlihan Lokey - Perella Weinberg")).toBeNull();
+    expect(noEmployer("Chief Revenue Officer | Head of Sales | ex-Microsoft | Advisor")).toBeNull();
+    // A part that only starts like the firm is not the firm, word for word.
+    expect(noEmployer("Global Head - Houlihan Lokey Technology Group")).toBeNull();
+    expect(noEmployer("Citizens Advice - Volunteer")).toBeNull();
+    // Someone with an employer recorded is not second-guessed by this.
+    expect(readEmployer(fromHeadline("Citi - TMT", "Barclays"), [], known)).toBeNull();
+  });
+});
+
 describe("readEmployer — left alone", () => {
   it("never questions what the owner set, or cleared", () => {
     expect(readEmployer({ ...fromHeadline("TMT M&A @ Lazard | Economics", "Imperial College London"), companyOwned: true })).toBeNull();

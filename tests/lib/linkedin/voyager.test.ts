@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import {
   linkedInUrlFromIdentifier,
   parseConnectionsResponse,
+  firmOf,
+  headlineParts,
   legacySplitHeadline,
   readHeadline,
   splitHeadline,
@@ -228,6 +230,73 @@ describe("splitHeadline", () => {
   it("handles null and blank", () => {
     expect(splitHeadline(null)).toEqual({ title: null, company: null });
     expect(splitHeadline("   ")).toEqual({ title: null, company: null });
+  });
+});
+
+describe("firmOf — the firm in a company text that carries more", () => {
+  // Every string here is a company text as it stands in the owner's Rolo (2026-12-18).
+  it("cuts a description that follows a dash", () => {
+    const cut: [string, string][] = [
+      ["Lazard - Global Head Natural Resources Investment Banking; Co-Head of European Energy, Power", "Lazard"],
+      ["Insight Partners - Venture Capital & Private Equity", "Insight Partners"],
+      ["Canaccord Genuity - Global Capital Markets", "Canaccord Genuity"],
+      ["Quantile - An LSEG Business", "Quantile"],
+      ["BNP Paribas CIB - CFA level 1 passed", "BNP Paribas CIB"],
+      ["Minuba - Entrepreneur - Investor - Board Member", "Minuba"],
+      ["thrad - Paid ads in LLMs", "thrad"],
+      ["Amphasys - Advancing biological AI with cellular insights", "Amphasys"],
+      ["Lazard – Global Head of Natural Resources", "Lazard"],
+    ];
+    for (const [text, firm] of cut) expect(firmOf(text), text).toBe(firm);
+  });
+
+  it("leaves an acronym with its full name", () => {
+    for (const text of [
+      "AFD - Agence Française de Développement",
+      "EPFL - Swiss Federal Technology Institute of Lausanne",
+      "KAIRA - Karlsruhe Intelligent Robotics Association",
+      "CMN - Constructions Mécaniques de Normandie",
+      "AIChE - American Institute of Chemical Engineers",
+      "S.A.M.E. - Vins du Liban et Produits Orientaux",
+    ]) {
+      expect(firmOf(text), text).toBe(text);
+    }
+  });
+
+  it("leaves a short tail, which is part of how the firm is called", () => {
+    for (const text of ["Societe Generale - FORGE", "HPS - BlackRock", "RAISE - Private Equity", "Hines Associates - M&A", "Greater Paris University Hospitals - AP-HP", "NGE - BTP", "Geahchan Audit Firm - GAF"]) {
+      expect(firmOf(text), text).toBe(text);
+    }
+  });
+
+  it("never touches a hyphen inside a name", () => {
+    for (const text of ["Simon-Kucher", "EY-Parthenon", "Paris 1 Panthéon-Sorbonne", "Migros-Gruppe / Groupe Migros / Migros", "EPFL- Member of watchmakers association", "Coca-Cola Europacific Partners plc group"]) {
+      expect(firmOf(text), text).toBe(text);
+    }
+  });
+
+  it("still drops what follows a bar, and then looks at the dash", () => {
+    expect(firmOf("Goldman Sachs | INSEAD MBA | CFA Charterholder")).toBe("Goldman Sachs");
+    expect(firmOf("Lazard - Global Head of Natural Resources | Board Member")).toBe("Lazard");
+    expect(firmOf("AFD - Agence Française de Développement | Paris")).toBe("AFD - Agence Française de Développement");
+    expect(firmOf("Jefferies")).toBe("Jefferies");
+  });
+
+  it("is what a headline's company is read through", () => {
+    expect(readHeadline("Managing Director at Lazard - Global Head Natural Resources Investment Banking; Co-Head of European Energy")).toEqual({
+      title: "Managing Director",
+      company: "Lazard",
+      certain: true,
+    });
+    expect(readHeadline("Country Director - Peru at AFD - Agence Française de Développement").company).toBe("AFD - Agence Française de Développement");
+    expect(readHeadline("Director - TMT at Rothschild & Co")).toEqual({ title: "Director - TMT", company: "Rothschild & Co", certain: true });
+  });
+
+  it("does not guess where the firm is in a headline with no 'at'", () => {
+    for (const headline of ["Citi - TMT", "Director - Technology M&A - Houlihan Lokey", "Vice President - Technology M&A", "PJT Partners - LBS MFA’26"]) {
+      expect(readHeadline(headline), headline).toEqual({ title: headline, company: null, certain: true });
+    }
+    expect(headlineParts("Director - Technology M&A - Houlihan Lokey | LBS")).toEqual(["Director", "Technology M&A", "Houlihan Lokey", "LBS"]);
   });
 });
 

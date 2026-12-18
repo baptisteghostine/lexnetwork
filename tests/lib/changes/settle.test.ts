@@ -20,6 +20,15 @@ describe("sameHouse", () => {
     expect(sameHouse("Rothschild & Co.", "Rothschild and Co")).toBe(true);
   });
 
+  it("sees the firm behind a description after a dash, and not behind an acronym's full name", () => {
+    expect(sameHouse("Lazard - Global Head Natural Resources Investment Banking", "Lazard")).toBe(true);
+    expect(sameHouse("Insight Partners - Venture Capital & Private Equity", "Insight Partners")).toBe(true);
+    expect(houseKey("Lazard - Global Head Natural Resources Investment Banking")).toBe("lazard");
+    // Left whole, so compared whole.
+    expect(houseKey("AFD - Agence Française de Développement")).toBe("afd agence française de développement");
+    expect(sameHouse("HPS - BlackRock", "BlackRock")).toBe(false);
+  });
+
   it("still sees a move", () => {
     expect(sameHouse("Scriba | AUB ’26 CCE", "tradias | AUB ’26 CCE")).toBe(false);
     expect(sameHouse("Sidley Austin", "J.P. Morgan")).toBe(false);
@@ -148,6 +157,16 @@ describe("planConnection — the same firm reworded is not a move", () => {
     const plan = planConnection({ ...row("Evercore"), headline: "VP at Evercore" }, stored("Lazard"));
     expect(plan.changes).toEqual([{ field: "company", old: "Lazard", new: "Evercore" }]);
     expect(plan.reread).toBeUndefined();
+  });
+
+  it("cuts a description off the company on the next sync, with no job change", () => {
+    const headline = "Managing Director at Lazard - Global Head Natural Resources Investment Banking";
+    const plan = planConnection({ ...row("Lazard"), headline }, stored("Lazard - Global Head Natural Resources Investment Banking"));
+    expect(plan.writes).toEqual([{ field: "company", value: "Lazard" }]);
+    expect(plan.changes).toEqual([]);
+    // An acronym's full name is read the same as it always was: nothing to do.
+    const afd = "AFD - Agence Française de Développement";
+    expect(planConnection({ ...row(afd), headline: `Country Director - Peru at ${afd}` }, stored(afd)).writes).toEqual([]);
   });
 
   it("neither rewrites nor disputes what the owner typed", () => {

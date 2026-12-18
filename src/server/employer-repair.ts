@@ -7,8 +7,9 @@ import { contactChanges, contactFieldSources, contacts, workHistory } from "@/db
 import { normalizeForChange, sameHouse } from "@/lib/imports/linkedin-plan";
 import { readEmployer, type EmployerReading } from "@/lib/linkedin/employer";
 import { sameEmployer } from "@/lib/linkedin/profile-sections";
-import { isSideRole } from "@/lib/linkedin/voyager";
+import { firmOf, isSideRole, looksLikeSchool } from "@/lib/linkedin/voyager";
 import { getSetting, setSetting } from "@/lib/settings";
+import { employers } from "@/server/firms-core";
 import { trackedFirms } from "@/server/tracked-firms";
 
 // Employers a headline was misread into (SPEC §9g, owner request
@@ -22,6 +23,14 @@ import { trackedFirms } from "@/server/tracked-firms";
 const HEADLINE_RUN_KINDS = new Set(["linkedin_extension_sync", "linkedin_voyager_sync", "linkedin_profile_capture"]);
 
 const REPAIR_KEY = "repairs.headline_employers";
+/**
+ * Which reading of headlines the pass last ran with. Raised when the
+ * reader learns something that what is already stored should be read
+ * again with: 2 = a description after a dash (2026-12-18).
+ */
+const REPAIR_VERSION = 2;
+/** How many people must already be filed under a firm before a headline part is matched against it. */
+const KNOWN_EMPLOYER_MIN = 3;
 const KEPT_KEY = "employer_check.kept";
 
 export type EmployerFinding = EmployerReading & {
@@ -64,6 +73,12 @@ export function employerFindings(): EmployerFinding[] {
     )
     .all() as Row[];
   const firms = trackedFirms().names.map((name) => ({ name }));
+  // Firms several people in Rolo are already filed under, by their plain
+  // name — what a dash-separated headline can be matched against. Not
+  // schools: half the network lists one, and it is rarely the job.
+  const known = [...employers().values()]
+    .filter((e) => e.contacts >= KNOWN_EMPLOYER_MIN && firmOf(e.name) === e.name && !looksLikeSchool(e.name))
+    .map((e) => ({ name: e.name }));
   // The one job each person's own profile says they hold now, where it
   // says exactly one (SPEC §9d): better evidence than any headline.
   // Board seats and the like are held beside a job and are not counted.
@@ -90,7 +105,8 @@ export function employerFindings(): EmployerFinding[] {
         // source is — and so is an employer the owner cleared.
         companyOwned: r.company_source !== null && r.company_source !== "linkedin",
       },
-      firms
+      firms,
+      known
     );
     const owned = r.company_source !== null && r.company_source !== "linkedin";
     const held = currentRole.get(r.id);
@@ -156,7 +172,7 @@ function setEmployer(contactId: number, company: string, source: "linkedin" | "u
   return true;
 }
 
-export type EmployerRepairResult = { at: number; fixed: number; toCheck: number };
+export type EmployerRepairResult = { at: number; fixed: number; toCheck: number; version?: number };
 
 /** The one pass over what earlier syncs stored. Safe to run again: a fixed contact no longer reads as wrong. */
 export function repairHeadlineEmployers(now = Date.now()): EmployerRepairResult {
@@ -165,8 +181,10 @@ export function repairHeadlineEmployers(now = Date.now()): EmployerRepairResult 
   for (const f of findings) {
     if (f.kind === "fix" && setEmployer(f.contactId, f.company, "linkedin", now)) fixed += 1;
   }
+  // The page says how many were corrected in all, across every pass.
+  const before = lastEmployerRepair();
   const result = { at: now, fixed, toCheck: findings.filter((f) => f.kind === "check").length };
-  setSetting(REPAIR_KEY, result);
+  setSetting(REPAIR_KEY, { ...result, fixed: (before?.fixed ?? 0) + fixed, version: REPAIR_VERSION });
   return result;
 }
 
@@ -174,9 +192,9 @@ export function lastEmployerRepair(): EmployerRepairResult | null {
   return getSetting<EmployerRepairResult>(REPAIR_KEY) ?? null;
 }
 
-/** Run the pass if this database has never had it. Called once the server is up. */
+/** Run the pass if this database has not had it with the current reading. Called once the server is up. */
 export function repairHeadlineEmployersOnce(): EmployerRepairResult | null {
-  if (lastEmployerRepair()) return null;
+  if ((lastEmployerRepair()?.version ?? 1) >= REPAIR_VERSION && lastEmployerRepair()) return null;
   return repairHeadlineEmployers();
 }
 
