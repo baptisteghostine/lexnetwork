@@ -3,6 +3,7 @@
 // engine applies plans; this file never touches the DB.
 
 import type { LinkedInConnection } from "@/lib/imports/linkedin";
+import { HEADLINE_SEGMENT } from "@/lib/linkedin/voyager";
 
 export type LinkedInScalarField =
   | "first_name"
@@ -45,6 +46,37 @@ export function normalizeForChange(
       .trim();
   }
   return s.replace(/[.,'’]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The firm a company text names, for telling a move from a rewording
+ * (SPEC §5, 2026-12-18). A company cut from a headline often carries more
+ * than the firm — "Luminance | Legal-Grade™ AI", "Dawn Capital & Founder
+ * of AI Engine" — and the extra words change far more often than the job
+ * does. The key is the part before the first " | ", with "&" and "and"
+ * alike and punctuation gone.
+ */
+export function houseKey(value: string): string {
+  const first = value.split(HEADLINE_SEGMENT)[0] ?? value;
+  return normalizeForChange("company", first)
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Whether two company texts name the same house: the same firm key, or
+ * one the other with more on the end ("Goldman Sachs" / "Goldman Sachs
+ * International"). Whole words only, so "Citi" is not "Citizens Bank".
+ */
+export function sameHouse(a: string, b: string): boolean {
+  const ka = houseKey(a);
+  const kb = houseKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const [short, long] = ka.length < kb.length ? [ka, kb] : [kb, ka];
+  return long.startsWith(`${short} `);
 }
 
 /**
@@ -128,6 +160,16 @@ export function planConnection(
       continue; // case/suffix-only difference — keep stored casing (SPEC §5)
     }
     const source = snapshot.provenance[field];
+    if (field === "company" && sameHouse(stored, inc)) {
+      // The same firm said with other words (SPEC §5): never a move, and
+      // not a conflict with what the owner typed either. The plainer
+      // spelling is kept — an import's own text may be tidied, nothing else.
+      const plainer = normalizeForChange(field, inc).length < normalizeForChange(field, stored).length;
+      if (plainer && (source === undefined || source === "linkedin")) {
+        plan.writes.push({ field, value: inc });
+      }
+      continue;
+    }
     if (source === undefined || source === "linkedin") {
       plan.writes.push({ field, value: inc });
       if (field === "company" || field === "title") {

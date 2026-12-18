@@ -24,6 +24,17 @@ export async function register(): Promise<void> {
       recordBoot({ migrated: false, failed: true });
       console.error("[rolo] migration on boot failed:", err);
     }
+    // Job changes that are not news are cleared before anything reads
+    // them (SPEC §5, 2026-12-18; the scheduler repeats this). A failure
+    // here is logged and never keeps the server from starting.
+    try {
+      const { settleOpenChanges } = await import("@/server/changes-core");
+      const cleared = settleOpenChanges();
+      const n = cleared.reworded + cleared.headline_title + cleared.expired;
+      if (n > 0) console.log(`[rolo] job changes cleared from Today: ${cleared.reworded} reworded, ${cleared.headline_title} headline titles, ${cleared.expired} older than the shelf life`);
+    } catch (err) {
+      console.error("[rolo] boot repairs failed:", err);
+    }
     const { startScheduler } = await import("@/jobs/scheduler");
     startScheduler();
   }

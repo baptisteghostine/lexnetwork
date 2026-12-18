@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+
+import { CHANGE_SHELF_LIFE_DAYS, isRelevantChange, settleReason } from "@/lib/changes/settle";
+import { houseKey, planConnection, sameHouse, type LinkedInSnapshot } from "@/lib/imports/linkedin-plan";
+import type { LinkedInConnection } from "@/lib/imports/linkedin";
+
+// SPEC §5 (2026-12-18): which detected job changes stay a reason to
+// reach out, and which were never a move.
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 11, 18);
+
+describe("sameHouse", () => {
+  it("sees one firm behind a reworded headline", () => {
+    // The three from the owner's Today page.
+    expect(sameHouse("Dawn Capital", "Dawn Capital & Founder of AI Engine")).toBe(true);
+    expect(sameHouse("Luminance | Legal-Grade™ AI", "Luminance | Contract Intelligence")).toBe(true);
+    expect(sameHouse("Project A | DeepTech and DefenceTech", "Project A | DeepTech & DefenceTech")).toBe(true);
+    expect(sameHouse("Goldman Sachs", "Goldman Sachs International")).toBe(true);
+    expect(sameHouse("Rothschild & Co.", "Rothschild and Co")).toBe(true);
+  });
+
+  it("still sees a move", () => {
+    expect(sameHouse("Scriba | AUB ’26 CCE", "tradias | AUB ’26 CCE")).toBe(false);
+    expect(sameHouse("Sidley Austin", "J.P. Morgan")).toBe(false);
+    expect(sameHouse("Citi", "Citizens Bank")).toBe(false);
+    expect(sameHouse("", "Acme")).toBe(false);
+  });
+
+  it("keys on the part before the first bar", () => {
+    expect(houseKey("Goldman Sachs | INSEAD MBA | CFA Charterholder")).toBe("goldman sachs");
+    expect(houseKey("Acme, Inc.")).toBe("acme");
+  });
+});
+
+describe("settleReason", () => {
+  const fresh = NOW - 3 * DAY;
+
+  it("clears a firm reworded", () => {
+    expect(settleReason({ field: "company", oldValue: "Dawn Capital", newValue: "Dawn Capital & Founder of AI Engine", detectedAt: fresh, runKind: "linkedin_extension_sync" }, NOW)).toBe("reworded");
+  });
+
+  it("clears a headline compared against a title, from before the headline rule", () => {
+    expect(settleReason({ field: "title", oldValue: "Analyst", newValue: "Jefferies | London Business School", detectedAt: fresh, runKind: "linkedin_voyager_sync" }, NOW)).toBe("headline_title");
+    // A title that moved in the export file's Position column is a real one.
+    expect(settleReason({ field: "title", oldValue: "Analyst", newValue: "Associate", detectedAt: fresh, runKind: "linkedin_import" }, NOW)).toBeNull();
+    // A run no longer on record proves nothing.
+    expect(settleReason({ field: "title", oldValue: "Analyst", newValue: "Associate", detectedAt: fresh, runKind: null }, NOW)).toBeNull();
+  });
+
+  it("lets a move go once it is past its shelf life, and not a day before", () => {
+    const move = { field: "company", oldValue: "Sidley Austin", newValue: "J.P. Morgan", runKind: "linkedin_extension_sync" };
+    expect(settleReason({ ...move, detectedAt: NOW - CHANGE_SHELF_LIFE_DAYS * DAY }, NOW)).toBeNull();
+    expect(settleReason({ ...move, detectedAt: NOW - (CHANGE_SHELF_LIFE_DAYS + 1) * DAY }, NOW)).toBe("expired");
+  });
+
+  it("keeps a recent move", () => {
+    expect(settleReason({ field: "company", oldValue: "Starling Bank", newValue: "Lockwood", detectedAt: fresh, runKind: "linkedin_extension_sync" }, NOW)).toBeNull();
+    expect(settleReason({ field: "company", oldValue: null, newValue: "Lockwood", detectedAt: fresh, runKind: null }, NOW)).toBeNull();
+  });
+});
+
+describe("isRelevantChange", () => {
+  const stranger = { everInteracted: false, starred: false, onCadence: false, inGroup: false, atTrackedFirm: false };
+
+  it("folds a stranger at a firm the owner does not follow", () => {
+    expect(isRelevantChange(stranger)).toBe(false);
+  });
+
+  it("shows anyone the owner knows, and anyone at a followed firm", () => {
+    for (const key of Object.keys(stranger) as (keyof typeof stranger)[]) {
+      expect(isRelevantChange({ ...stranger, [key]: true })).toBe(true);
+    }
+  });
+});
+
+describe("planConnection — the same firm reworded is not a move", () => {
+  const row = (company: string | null): LinkedInConnection => ({
+    firstName: "Zoe",
+    lastName: "Qin",
+    profileUrl: "linkedin.com/in/zoe",
+    profileUrlRaw: "https://www.linkedin.com/in/zoe",
+    email: null,
+    company,
+    position: "Principal",
+    titleFromHeadline: true,
+    connectedOn: null,
+    location: null,
+  });
+  const stored = (company: string, source: string | undefined = "linkedin"): LinkedInSnapshot => ({
+    contactId: 1,
+    values: { first_name: "Zoe", last_name: "Qin", company, title: "Principal", location: null },
+    provenance: source ? { company: source } : {},
+  });
+
+  it("writes nothing and reports nothing when the headline grows", () => {
+    const plan = planConnection(row("Dawn Capital & Founder of AI Engine"), stored("Dawn Capital"));
+    expect(plan.changes).toEqual([]);
+    expect(plan.writes).toEqual([]);
+    expect(plan.status).toBe("unchanged");
+  });
+
+  it("takes the plainer spelling without calling it a move", () => {
+    const plan = planConnection(row("Goldman Sachs"), stored("Goldman Sachs | INSEAD MBA | CFA Charterholder"));
+    expect(plan.changes).toEqual([]);
+    expect(plan.writes).toEqual([{ field: "company", value: "Goldman Sachs" }]);
+  });
+
+  it("neither rewrites nor disputes what the owner typed", () => {
+    const plan = planConnection(row("Goldman Sachs"), stored("Goldman Sachs International", "user"));
+    expect(plan.writes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  it("still reports a real move", () => {
+    const plan = planConnection(row("Lockwood"), stored("Starling Bank"));
+    expect(plan.changes).toEqual([{ field: "company", old: "Starling Bank", new: "Lockwood" }]);
+  });
+});

@@ -47,8 +47,9 @@ export function TodayChanges({
       await fn();
       router.refresh();
     });
-  // Triage (SPEC §5/§11) folds renames and headline tweaks away; the
-  // owner can unfold them, never lose them. A backlog (an import that
+  // Folded (SPEC §5): renames and headline tweaks (triage), and moves by
+  // people the owner has never been in touch with at firms they do not
+  // follow. The owner can unfold them, never lose them. A backlog (an import that
   // read everyone differently, weeks away) must not push the rest of
   // Today off the screen either: show a screenful, offer the rest.
   const signal = items.filter((c) => !c.lowSignal);
@@ -66,7 +67,7 @@ export function TodayChanges({
               className="text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setShowLow((v) => !v)}
             >
-              {showLow ? "Hide low-signal" : `${low.length} low-signal hidden`}
+              {showLow ? "Hide the wider network" : `${low.length} more from your wider network`}
             </button>
           )}
           {listed.length > CHANGES_VISIBLE && (

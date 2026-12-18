@@ -18,6 +18,7 @@ import { DAY_MS } from "@/lib/cadence/engine";
 import { getSetting, ownerTimezone } from "@/lib/settings";
 import type { ChangeTriage } from "@/lib/ai/triage";
 import { triageFor } from "@/server/ai-triage";
+import { relevantChangeContacts } from "@/server/changes-core";
 import { FOLLOWUP_WINDOW_MS, meetingEnd, selectFollowups } from "@/lib/ai/followup";
 import { readAnnotations } from "@/server/ai-annotations";
 import { fromFakeUtc, localParts, startOfDayIn } from "@/lib/time";
@@ -224,6 +225,10 @@ export function getTodayData(now: number): TodayData {
   }
   const latestRows = [...latestPerField.values()];
   const verdicts = triageFor(latestRows.map((r) => r.id));
+  // People the owner knows, and firms the owner follows, stand in the
+  // list; the rest of an imported network is folded, one click away
+  // (SPEC §5, 2026-12-18).
+  const relevant = relevantChangeContacts(latestRows.map((r) => r.contactId));
   const changes: OpenChange[] = latestRows
     .map((r) => {
       const v = verdicts.get(r.id) ?? null;
@@ -237,7 +242,7 @@ export function getTodayData(now: number): TodayData {
         newValue: r.newValue,
         detectedAt: r.detectedAt,
         triage: v?.triage ?? null,
-        lowSignal: v?.lowSignal ?? false,
+        lowSignal: (v?.lowSignal ?? false) || !relevant.has(r.contactId),
       };
     })
     // Triaged significance first, then the old order: company moves

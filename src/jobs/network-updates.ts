@@ -11,6 +11,7 @@ import { sendEmail } from "@/lib/digest/send";
 import { getSetting } from "@/lib/settings";
 import { aiEnabled } from "@/server/ai-client";
 import { triageFor } from "@/server/ai-triage";
+import { relevantChangeContacts, settleOpenChanges } from "@/server/changes-core";
 
 // With AI on, a change waits for its triage verdict (up to an hour) so
 // the email carries the reason, and low-signal changes — renames and
@@ -72,8 +73,12 @@ export function pendingNetworkUpdates(now = Date.now()): {
     : 0;
   if (waiting > 0) return { ids: [], updates: [], held: waiting };
   const lowSignalIds: number[] = [];
+  // The same fold as Today's list (SPEC §5): a move by someone the owner
+  // has never been in touch with, at a firm they do not follow, is kept
+  // but not mailed.
+  const relevant = relevantChangeContacts(rows.map((r) => r.contactId));
   const ready = rows.filter((r) => {
-    if (verdicts.get(r.id)?.lowSignal) {
+    if (verdicts.get(r.id)?.lowSignal || !relevant.has(r.contactId)) {
       lowSignalIds.push(r.id);
       return false;
     }
@@ -102,6 +107,9 @@ export type NetworkUpdatesResult = "sent" | "none" | "held" | "disabled";
 export async function runNetworkUpdates(
   now: number
 ): Promise<NetworkUpdatesResult> {
+  // First clear what is not news — a firm reworded, a move past its
+  // shelf life — whether or not the email is on (SPEC §5).
+  settleOpenChanges(now);
   if (!networkUpdatesEnabled()) return "disabled";
   const { ids, updates, held } = pendingNetworkUpdates(now);
   if (held > 0) return "held";
