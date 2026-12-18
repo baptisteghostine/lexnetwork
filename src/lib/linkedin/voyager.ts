@@ -154,10 +154,29 @@ export function parseConnectionsResponse(payload: unknown): ConnectionsPage {
 }
 
 /**
+ * How people divide a headline into parts: "Analyst at Lazard | MSc at
+ * Imperial", "Founder · Investor", "A // B". Not " - " or ",": both sit
+ * inside titles and firm names ("Director - TMT", "PPF, Citi").
+ */
+export const HEADLINE_SEGMENT = /\s+(?:\|+|•|·|\/\/)\s+/;
+
+/** "Former Associate at PPF": the firm named is one they left. */
+const LEFT_ROLE = /^(former|formerly|previously|prev\.?|past)\b/i;
+
+/**
  * Splits "Senior Engineer at Acme" into title + company. Deliberately
- * conservative — a headline is freeform text, and a wrong split writes a wrong
- * company onto a contact. Only the unambiguous separators are honoured; anything
- * else stays whole as the title.
+ * conservative — a headline is freeform text, and a wrong split writes a
+ * wrong company onto a contact. Only the unambiguous separators are
+ * honoured; anything else stays whole as the title.
+ *
+ * A headline in several parts is read part by part, and the first part
+ * that names a firm wins: in "TMT M&A @ Lazard | Economics @ Imperial
+ * College London" the job is at Lazard, and Imperial is where they
+ * studied. (Until 2026-12-18 the last "at" of the whole headline won,
+ * which filed that person under Imperial and left "Goldman Sachs | INSEAD
+ * MBA | CFA" as a company name.) The company never carries the parts that
+ * follow it. A part that says the role is over ("Former Associate at
+ * PPF") names no current firm.
  */
 export function splitHeadline(headline: string | null): {
   title: string | null;
@@ -167,15 +186,21 @@ export function splitHeadline(headline: string | null): {
   const trimmed = headline.trim();
   if (!trimmed) return { title: null, company: null };
 
-  // Last separator wins: "VP at Foo at Bar" means the company is Bar.
-  const match = [...trimmed.matchAll(/\s+(?:at|@)\s+/gi)].pop();
-  if (!match || match.index === undefined) {
-    return { title: trimmed, company: null };
+  let offset = 0;
+  for (const part of trimmed.split(HEADLINE_SEGMENT)) {
+    const at = trimmed.indexOf(part, offset);
+    offset = at + part.length;
+    // Within one part the last separator wins: "VP at Foo at Bar" means
+    // the company is Bar.
+    const match = [...part.matchAll(/\s+(?:at|@)\s+/gi)].pop();
+    if (!match || match.index === undefined) continue;
+    const role = part.slice(0, match.index).trim();
+    const company = part.slice(match.index + match[0].length).trim();
+    if (!role || !company || LEFT_ROLE.test(role)) continue;
+    // The title keeps what came before this part: a tagline, not a position.
+    return { title: trimmed.slice(0, at + match.index).trim(), company };
   }
-  const title = trimmed.slice(0, match.index).trim();
-  const company = trimmed.slice(match.index + match[0].length).trim();
-  if (!title || !company) return { title: trimmed, company: null };
-  return { title, company };
+  return { title: trimmed, company: null };
 }
 
 /** Canonical URL form for a public identifier: what the profile-URL identity rung matches on. */

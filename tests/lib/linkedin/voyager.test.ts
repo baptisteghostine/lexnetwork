@@ -122,6 +122,40 @@ describe("splitHeadline", () => {
     });
   });
 
+  it("reads a headline in parts, and the first part that names a firm wins", () => {
+    // Until 2026-12-18 the last "at" won, which filed this person under Imperial.
+    expect(splitHeadline("TMT M&A @ Lazard | Economics & Data Science @ Imperial College London")).toEqual({
+      title: "TMT M&A",
+      company: "Lazard",
+    });
+    expect(splitHeadline("TMT Investment Banking at Goldman Sachs | INSEAD MBA | CFA Charterholder")).toEqual({
+      title: "TMT Investment Banking",
+      company: "Goldman Sachs",
+    });
+    expect(splitHeadline("Analyst at HSBC · LBS")).toEqual({ title: "Analyst", company: "HSBC" });
+  });
+
+  it("keeps what came before the part that names the firm", () => {
+    expect(splitHeadline("Economics & Data Science | TMT M&A @ Lazard | Imperial")).toEqual({
+      title: "Economics & Data Science | TMT M&A",
+      company: "Lazard",
+    });
+  });
+
+  it("does not take a firm someone left for their employer", () => {
+    expect(splitHeadline("TMT IB at Lazard | Former Investment Associate at PPF, Citi IB")).toEqual({
+      title: "TMT IB",
+      company: "Lazard",
+    });
+    expect(splitHeadline("Former Investment Associate at PPF | TMT IB at Lazard")).toEqual({
+      title: "Former Investment Associate at PPF | TMT IB",
+      company: "Lazard",
+    });
+    expect(splitHeadline("Formerly VP at Acme")).toEqual({ title: "Formerly VP at Acme", company: null });
+    // "Ex-" before a firm says where they were, not that this job is over.
+    expect(splitHeadline("Ex-McKinsey consultant at Stripe")).toEqual({ title: "Ex-McKinsey consultant", company: "Stripe" });
+  });
+
   it("does not split on 'at' inside a word", () => {
     expect(splitHeadline("Database Architect")).toEqual({
       title: "Database Architect",
