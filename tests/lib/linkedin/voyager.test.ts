@@ -188,6 +188,13 @@ describe("splitHeadline", () => {
     // Named only as a board seat: no employer is read from it at all.
     expect(readHeadline("Growth investor | Board Observer at Acme")).toEqual({ title: "Growth investor | Board Observer at Acme", company: null, certain: true });
     expect(readHeadline("NED at Acme | Board Director at Globex").company).toBeNull();
+    // Other things people list beside a job.
+    for (const beside of ["Keynote Speaker at Web Summit", "Committee Member at BVCA", "Contributor at Forbes", "Shareholder at Monzo", "Mentor at Techstars"]) {
+      expect(readHeadline(`${beside} | Associate at Verdane`).company, beside).toBe("Verdane");
+      expect(readHeadline(beside).company, beside).toBeNull();
+    }
+    // …and a title that only sounds like one of them is still a job.
+    expect(readHeadline("Member of Technical Staff at Anthropic").company).toBe("Anthropic");
     // An adviser stands back when a job is named, and counts when alone.
     expect(readHeadline("Advisor at Startup | Partner at Fund One")).toMatchObject({ company: "Fund One", certain: true });
     expect(readHeadline("Financial Advisor at Morgan Stanley").company).toBe("Morgan Stanley");

@@ -292,9 +292,10 @@ function contactIdsWithCareerText(text: string): Set<number> {
       `SELECT contact_id AS id FROM work_history
          WHERE LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '\\'
        UNION
-       SELECT id FROM contacts WHERE LOWER(COALESCE(bio,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\'`
+       SELECT id FROM contacts WHERE LOWER(COALESCE(bio,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\'
+         OR LOWER(COALESCE(headline,'')) LIKE ? ESCAPE '\\'`
     )
-    .all(like, like, like, like) as { id: number }[];
+    .all(like, like, like, like, like) as { id: number }[];
   return new Set(rows.map((r) => r.id));
 }
 
@@ -321,7 +322,12 @@ function careerMatches(ids: number[], text: string): Map<number, CareerMatch> {
   const needle = text.toLowerCase();
   const has = (v: string | null) => v !== null && v.toLowerCase().includes(needle);
   const marks = ids.map(() => "?").join(",");
-  const people = rawDb.prepare(`SELECT id, title, bio FROM contacts WHERE id IN (${marks})`).all(...ids) as { id: number; title: string | null; bio: string | null }[];
+  const people = rawDb.prepare(`SELECT id, title, headline, bio FROM contacts WHERE id IN (${marks})`).all(...ids) as {
+    id: number;
+    title: string | null;
+    headline: string | null;
+    bio: string | null;
+  }[];
   const roles = rawDb
     .prepare(`SELECT contact_id AS id, company, title, description FROM work_history WHERE contact_id IN (${marks}) ORDER BY is_current DESC, COALESCE(start_date, '') DESC, id`)
     .all(...ids) as { id: number; company: string; title: string | null; description: string | null }[];
@@ -330,7 +336,7 @@ function careerMatches(ids: number[], text: string): Map<number, CareerMatch> {
     const titled = mine.find((r) => has(r.title));
     const described = mine.find((r) => has(r.description));
     const places = [
-      has(p.title) ? "headline" : null,
+      has(p.headline) || has(p.title) ? "headline" : null,
       titled ? "job title" : null,
       described ? "role description" : null,
       has(p.bio) ? "about" : null,
@@ -343,7 +349,7 @@ function careerMatches(ids: number[], text: string): Map<number, CareerMatch> {
         ? excerptAround(p.bio as string, text)
         : titled
           ? `${titled.title} at ${titled.company}`
-          : excerptAround(p.title as string, text);
+          : excerptAround((has(p.headline) ? p.headline : p.title) as string, text);
     out.set(p.id, { in: places, excerpt: clip(excerpt, 320) ?? "" });
   }
   return out;
@@ -377,7 +383,7 @@ const searchContactsTool = defineTool({
       .max(200)
       .optional()
       .describe(
-        "Their career mentions this — \"software\", \"TMT\", \"Technology, Media\": the headline, a past or present role's title, what they wrote under a role, or their About text. Each match comes back with `careerMatch`: where it was found and the words around it. Role descriptions and About exist for people whose profile has been read (rolo_overview says how many); for the rest only the headline is searched."
+        "Their career mentions this — \"software\", \"TMT\", \"Technology, Media\", \"Board Observer\": the LinkedIn headline as written (kept whole and current, so it also carries what is not their job — a board seat, an advisory role), a past or present role's title, what they wrote under a role, or their About text. Each match comes back with `careerMatch`: where it was found and the words around it. Role descriptions and About exist for people whose profile has been read (rolo_overview says how many); for the rest only the headline is searched."
       ),
     tagIds: idList(20).optional().describe("Has any of these tags (ids from rolo_overview)."),
     groupIds: idList(20).optional().describe("Is in any of these groups, sub-groups included."),
@@ -705,6 +711,8 @@ function fullContact(id: number, now: number, budget: ReturnType<typeof budgets>
     company: clip(c.company, 160),
     ...(tiersByKey().get(firmKey(c.company)) ? { firmTier: tiersByKey().get(firmKey(c.company)) } : {}),
     location: clip(c.location, 160),
+    // The LinkedIn headline as written — where a board seat or a side interest is said.
+    headline: clip(c.headline, 300),
     bio: clip(c.bio, Math.max(400, budget.roleChars * 2)),
     ownerDescription: clipBody(c.descriptionMd, budget.noteChars),
     birthday:

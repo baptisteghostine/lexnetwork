@@ -176,6 +176,13 @@
       "when": 1797557950564,
       "tag": "0024_shiny_captain_midlands",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797561933896,
+      "tag": "0025_shiny_talon",
+      "breakpoints": true
     }
   ]
 }

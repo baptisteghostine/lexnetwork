@@ -176,7 +176,7 @@ const SCHOOL = /\b(university|universit[ée]|universit[aä]t|college|school|inst
  * only this way is never read as the employer.
  */
 const SIDE_ROLE =
-  /\b(board\s+(observer|member|director|advis[eo]r|seat)|member of the board|board of directors|non[-\s]?exec(utive)?(\s+director)?|ned|advisory board|trustee|mentor|volunteer|angel(\s+investor)?|ambassador|limited partner)\b/i;
+  /\b(board\s+(observer|member|director|advis[eo]r|seat)|member of the board|board of directors|non[-\s]?exec(utive)?(\s+director)?|ned|advisory board|trustee|mentor|volunteer|angel(\s+investor)?|ambassador|limited partner|shareholder|(council|committee|jury|charter)\s+member|speaker|contributor|columnist)\b/i;
 /** Roles that are sometimes the job and sometimes beside it: they stand back when another firm is named, and count when alone. */
 const SECONDARY_ROLE = /\b(advis[eo]r|advising|venture partner|scout|fellow|lecturer)\b/i;
 

@@ -26,6 +26,12 @@ export const contacts = sqliteTable(
     photoPath: text("photo_path"),
     title: text("title"),
     company: text("company"),
+    // The person's LinkedIn headline exactly as they wrote it, refreshed
+    // by every sync that carries one (SPEC §9g, 2026-12-18). `title` and
+    // `company` are read out of it once and then guarded by provenance;
+    // this is the whole line — including what is not their job, like a
+    // board seat — kept for search. LinkedIn's text, never hand-edited.
+    headline: text("headline"),
     location: text("location"),
     locationLat: real("location_lat"),
     locationLng: real("location_lng"),

@@ -514,6 +514,18 @@ describe("employers a headline was misread into", () => {
     // The board an investor sits on was never where they work: moved to the fund, no card.
     expect(one("SELECT company FROM contacts WHERE id = ?", seat)).toEqual({ company: "Index Ventures" });
     expect(rows("SELECT contact_id FROM contact_changes WHERE dismissed_at IS NULL")).toEqual([{ contact_id: mover }]);
+    // The board seat is not their employer, but it is not thrown away
+    // either (owner, 2026-12-18): the headline is kept whole, and found.
+    expect(one("SELECT headline FROM contacts WHERE id = ?", seat)).toEqual({ headline: "Partner at Index Ventures | Board Observer at Acme" });
+    const found = search({ careerContains: "board observer" });
+    expect(found.contacts.map((c) => c.id)).toEqual([seat]);
+    expect(found.contacts[0].careerMatch).toEqual({ in: ["headline"], excerpt: "Partner at Index Ventures | Board Observer at Acme" });
+    expect(search({ careerContains: "Acme" }).contacts.map((c) => c.id)).toEqual([seat]);
+    // A headline that gains a second board keeps up, with no card and the employer unmoved.
+    const again = sync([{ slug: "on-a-board", first: "On", last: "Board", headline: "Partner at Index Ventures | Board Observer at Acme | Board Member at Globex" }]);
+    expect(again.report.jobChanges).toEqual([]);
+    expect(one("SELECT headline, company FROM contacts WHERE id = ?", seat)).toEqual({ headline: "Partner at Index Ventures | Board Observer at Acme | Board Member at Globex", company: "Index Ventures" });
+    expect(search({ careerContains: "Globex" }).contacts.map((c) => c.id)).toEqual([seat]);
     // The same sync again changes nothing.
     expect(sync([{ slug: "zip-first", first: "Zip", last: "First", headline: "TMT M&A @ Lazard | Economics @ Imperial College London" }]).report.stats).toMatchObject({ unchanged: 1, updated: 0 });
   });

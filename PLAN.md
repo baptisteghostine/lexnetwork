@@ -875,8 +875,9 @@ the owner; see that section before revisiting them.
   - **Known stubs:** none.
 
 - 🟡 **December round: the job-change pile, and whole profiles**
-  (2026-12-18, owner request; SPEC §5, §9d, §9g, §14; migration 0024:
-  `contacts.career_checked_at`; no new dependency; extension 0.5.0).
+  (2026-12-18, owner request; SPEC §5, §9d, §9g, §14; migrations 0024:
+  `contacts.career_checked_at` and 0025: `contacts.headline`; no new
+  dependency; extension 0.5.0).
   - **The pile on Today (567 open cards).** Three kinds of card were
     never news and are now cleared by a sweep at boot and on the
     scheduler — dismissed like the owner's own click, the row staying on
@@ -959,6 +960,13 @@ the owner; see that section before revisiting them.
     named. Where a headline names a firm only as a board seat nothing is
     read from it, and a company already stored that way is questioned
     once the person's profile shows their one real job.
+    The seat itself is not thrown away: each person's headline is now
+    kept whole and current (`contacts.headline`, migration 0025) and
+    searched, so "board observer" or the board company's name finds
+    them. The list of side roles is a list — speakers, committee
+    members, shareholders and contributors were added — and what covers
+    the wordings it does not know is that a two-firm headline is never
+    corrected without asking and the owner's answer stands.
   - **Verified:** `npm run check` clean with 1,421 unit tests (1,336
     before); Playwright 49 of 49 (6 new: the extension's worker and page
     script as shipped, in a real browser against a stand-in for

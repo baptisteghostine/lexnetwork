@@ -610,6 +610,7 @@ export function executeLinkedInRows(opts: {
               lastName: row.lastName || null,
               company: row.company,
               title: row.position,
+              headline: row.headline?.trim().slice(0, 500) || null,
               displayName,
               createdAt: now,
               updatedAt: now,
@@ -635,6 +636,13 @@ export function executeLinkedInRows(opts: {
           report.stats.new++;
         } else {
           const cid = contactId as number;
+          // The headline as written, kept whole and current (SPEC §9g): it
+          // is LinkedIn's line, not a field anyone edits, so it follows
+          // every sync and is neither a change nor a conflict.
+          const headline = row.headline?.trim().slice(0, 500) || null;
+          if (headline !== null) {
+            db.update(contacts).set({ headline }).where(and(eq(contacts.id, cid), sql`${contacts.headline} IS NOT ${headline}`)).run();
+          }
           for (const w of plan.writes) {
             db.update(contacts)
               .set({

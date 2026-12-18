@@ -459,6 +459,11 @@ export function applyProfilePayload(publicIdentifier: string, payload: unknown, 
     }
   }
 
+  // The headline on the profile is the freshest there is.
+  if (parsed.headline) {
+    const headline = parsed.headline.slice(0, 500);
+    db.update(contacts).set({ headline }).where(and(eq(contacts.id, contactId), sql`${contacts.headline} IS NOT ${headline}`)).run();
+  }
   const empty = parsed.shape === "full" && parsed.roles.length === 0 && parsed.schools.length === 0 && parsed.about === null;
   const careerRead = parsed.shape === "full" && !empty;
   // Nothing read — a top card, or a whole profile with nothing on it —
