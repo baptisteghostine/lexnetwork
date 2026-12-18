@@ -926,12 +926,38 @@ the owner; see that section before revisiting them.
     later one, so "both from a headline" was not enough to correct an
     employer — it could have put someone back at a firm they had left.
     The automatic case now requires the same run; a test holds it.
-  - **Verified:** `npm run check` clean with 1,403 unit tests (1,336
-    before); Playwright 47 of 47 (4 new: the extension's worker and page
+  - **Reviewed independently before the summary:** thirteen findings,
+    fixed with regression tests (SPEC §5, §9d and §9g carry them). The
+    serious ones. (1) "The first firm named wins" was as wrong as "the
+    last": the boot pass would have moved "Ex-Analyst at Goldman Sachs |
+    Associate at KKR" to Goldman Sachs and a student-first headline to
+    the school — a headline is now read by what each part says (past,
+    study, not a firm), and the pass puts the headline back together
+    before reading it instead of reading the title alone ("VP at Foo" +
+    "Bar"). (2) The first sync after deploy would have raised a
+    job-change card, and ended a job in the history, for every employer
+    it read better than before — mostly people first imported from the
+    export file. The planner now recognises the same headline read
+    again and corrects in place, without a card. (3) A second read of a
+    profile added the role again whenever the profile spelled the firm
+    more fully than the headline. (4) A response that kept its sections
+    but lost its fields would have stamped everyone as read for six
+    months with nothing gained; nothing is stamped unless something was
+    read, and an empty answer costs a week. (5) Roles were not tied to
+    the person asked for. (6) In the extension: plain errors on every
+    request ended the run instead of falling back to places; a refused
+    request was remembered per request, so later runs walked through the
+    alternatives — now none of the list is sent again until it changes;
+    no pause at the switch to places; people still held were stamped
+    when a run ended on a rate limit. (7) `sameHouse` took "Bain" and
+    "Bain Capital" for one firm.
+  - **Verified:** `npm run check` clean with 1,418 unit tests (1,336
+    before); Playwright 49 of 49 (6 new: the extension's worker and page
     script as shipped, in a real browser against a stand-in for
-    LinkedIn — the working request found and remembered, no working
-    request, a refused request — and the Firms page section); `next
-    build` succeeds.
+    LinkedIn — the working request found and remembered, no request
+    returning a whole profile, every request failing outright, a
+    refused request, an empty profile held — and the Firms page
+    section); `next build` succeeds.
   - **Not verifiable here:** everything about LinkedIn's real answers —
     which of the three requests still returns a whole profile, and
     whether its records are shaped as the fixtures assume (they were

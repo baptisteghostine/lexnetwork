@@ -25,7 +25,7 @@ Tables the brief listed are all here, plus **four additions** (each flagged inli
 | location | TEXT | freeform as entered |
 | location_lat / location_lng | REAL | nullable; set by the geocode job (SPEC §7a) |
 | location_checked_at | INTEGER | nullable; last LinkedIn profile-location lookup (SPEC §9d), stamped on every attempt including misses so the queue advances |
-| career_checked_at | INTEGER | nullable; added 2026-12-18 (migration 0024). Last time the enricher read this contact's *whole* profile — roles, schools, About (SPEC §9d). Stamped only by a response that carries career sections (even empty ones) or for a member who gave no answer at all; a top-card answer leaves it NULL. Due again after 180 days, or when a company change is detected after it |
+| career_checked_at | INTEGER | nullable; added 2026-12-18 (migration 0024). Last time the enricher read this contact's *whole* profile — roles, schools, About (SPEC §9d). Stamped only when something was read (a role, a school or About), for a profile the run has shown to be genuinely empty or gone, or when the address now carries another person's name; a top-card answer or a lone empty one leaves it as it was, and the person is asked about again a week after `location_checked_at` (which every answer stamps, so it doubles as "last asked"). Due again after 180 days, or when a company change is detected after it |
 | geocode_attempted_at | INTEGER | nullable; last Nominatim lookup for this location string (SPEC §7a), stamped on misses too, cleared with lat/lng whenever the location text changes |
 | bio | TEXT | short one-liner from imports |
 | description_md | TEXT | owner's freeform markdown |
