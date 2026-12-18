@@ -1,0 +1,125 @@
+// Reading a contact's current employer back out of what a headline left
+// behind (SPEC §9g, owner request 2026-12-18). Pure.
+//
+// Until 2026-12-18 a headline was split at its last "at": "TMT M&A @
+// Lazard | Economics & Data Science @ Imperial College London" filed the
+// person under Imperial, and "TMT IB at Goldman Sachs | INSEAD MBA | CFA"
+// made "Goldman Sachs | INSEAD MBA | CFA" a company. The headline itself
+// was never stored — but its two halves were, as title and company, so
+// the misreading can be undone exactly where both halves came from one
+// headline. Anything short of that is a question for the owner, not a fix.
+
+import { sameHouse } from "@/lib/imports/linkedin-plan";
+import { HEADLINE_SEGMENT, splitHeadline } from "@/lib/linkedin/voyager";
+
+export type EmployerEvidence = {
+  title: string | null;
+  company: string | null;
+  /** The stored title was cut from a LinkedIn headline. */
+  titleFromHeadline: boolean;
+  /** The stored company was cut from a LinkedIn headline. */
+  companyFromHeadline: boolean;
+  /**
+   * Both were written by the same run, so they are the two halves of one
+   * headline. A title is kept from the first headline seen while the
+   * company follows every later one, so without this the title may be
+   * naming a firm the person has since left.
+   */
+  sameHeadline: boolean;
+  /** The company was set by the owner, or by a source that is not LinkedIn: it stands. */
+  companyOwned: boolean;
+};
+
+export type EmployerReading = {
+  /** 'fix' = both halves came from one headline and it reads one way; 'check' = the owner decides. */
+  kind: "fix" | "check";
+  company: string;
+  /** One line, in words the owner can read on a page. */
+  because: string;
+};
+
+/** A firm the owner follows, as a name and the words that find it in a title. */
+export type KnownFirm = { name: string };
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** "ex-Goldman Sachs", "formerly Lazard": a firm they left is not where they are. */
+const LEFT_BEFORE = /(?:\bex[\s-]|\bformer(?:ly)?\s|\bpreviously\s|\bprev\.?\s|\bpast\s)(?:[\p{L}&.'-]+\s){0,2}$/iu;
+
+const firmPatterns = new Map<string, RegExp>();
+
+/** The first known firm a title names as whole words, unless it is named as a past one. */
+function firmNamedIn(title: string, firms: KnownFirm[]): string | null {
+  let best: { name: string; at: number } | null = null;
+  for (const firm of firms) {
+    const name = firm.name.trim();
+    if (name.length < 3) continue;
+    let pattern = firmPatterns.get(name);
+    if (!pattern) {
+      pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "iu");
+      firmPatterns.set(name, pattern);
+    }
+    const m = pattern.exec(title);
+    if (!m) continue;
+    if (LEFT_BEFORE.test(title.slice(0, m.index))) continue;
+    if (best === null || m.index < best.at || (m.index === best.at && name.length > best.name.length)) best = { name, at: m.index };
+  }
+  return best?.name ?? null;
+}
+
+/**
+ * What a contact's stored title and company say about where they work
+ * now, when that differs from the stored company. Null when the two
+ * agree, when there is nothing to read, or when the owner set the company.
+ */
+export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []): EmployerReading | null {
+  if (e.companyOwned) return null;
+  const company = e.company?.replace(/\s+/g, " ").trim() || null;
+  const title = e.title?.replace(/\s+/g, " ").trim() || null;
+
+  // (1) The title names the job in one of its parts — "TMT M&A @ Lazard |
+  // …" — read exactly as a fresh headline would be (`splitHeadline`).
+  if (title) {
+    const named = splitHeadline(title);
+    if (named.company && (company === null || !sameHouse(company, named.company))) {
+      const clear = e.titleFromHeadline && (company === null || (e.companyFromHeadline && e.sameHeadline));
+      const said = (named.title ?? title).split(HEADLINE_SEGMENT).pop()?.trim() ?? title;
+      return {
+        kind: clear ? "fix" : "check",
+        company: named.company,
+        because: company
+          ? `The headline says “${said} at ${named.company}”; “${company}” came from a later part of it.`
+          : `The headline says “${said} at ${named.company}” and no employer is recorded.`,
+      };
+    }
+  }
+
+  // (2) The company still carries the rest of a headline: "Goldman Sachs | INSEAD MBA | CFA".
+  if (company) {
+    const head = company.split(HEADLINE_SEGMENT)[0]?.trim() ?? "";
+    if (head && head !== company) {
+      return {
+        kind: e.companyFromHeadline ? "fix" : "check",
+        company: head,
+        because: `“${company}” is a firm followed by the rest of a headline.`,
+      };
+    }
+  }
+
+  // (3) The title names a firm the owner follows, and the company is another or none.
+  if (title) {
+    const named = firmNamedIn(title, trackedFirms);
+    if (named && (company === null || !sameHouse(company, named))) {
+      return {
+        kind: "check",
+        company: named,
+        because: company
+          ? `The headline mentions ${named}, but the employer recorded is “${company}”.`
+          : `The headline mentions ${named} and no employer is recorded.`,
+      };
+    }
+  }
+  return null;
+}

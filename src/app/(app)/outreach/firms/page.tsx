@@ -1,8 +1,9 @@
 import Link from "next/link";
 
-import { AddFirmForm, FirmRowEditor } from "@/components/firm-forms";
+import { AddFirmForm, EmployerCheckButtons, FirmRowEditor } from "@/components/firm-forms";
 import { requireAuth } from "@/lib/auth";
 import { EMAIL_PATTERN_EXAMPLE, isEmailPattern } from "@/lib/outreach/email-pattern";
+import { employersToCheck, lastEmployerRepair } from "@/server/employer-repair";
 import { employers, listFirms, tierNames } from "@/server/firms-core";
 import { PageHeader } from "@/components/page-header";
 
@@ -29,6 +30,8 @@ export default async function FirmsPage() {
     .sort((a, b) => b.contacts - a.contacts || (a.name < b.name ? -1 : 1))
     .slice(0, 400)
     .map((e) => e.name);
+  const toCheck = employersToCheck(60);
+  const repair = lastEmployerRepair();
   const byTier = new Map<string, typeof firms>();
   for (const f of firms) byTier.set(f.tier ?? "", [...(byTier.get(f.tier ?? "") ?? []), f]);
   const order = [...tiers.map((t) => t.tier), ...(byTier.has("") ? [""] : [])];
@@ -100,6 +103,39 @@ export default async function FirmsPage() {
             </section>
           ))
         )}
+
+        {toCheck.total > 0 || (repair && repair.fixed > 0) ? (
+          <section className="space-y-1.5" aria-label="Employers to check" id="employers-to-check">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Employers to check <span className="font-normal">{toCheck.total}</span>
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              People whose LinkedIn headline or profile names one firm while Rolo files them under another, or under none.
+              {repair && repair.fixed > 0
+                ? ` ${repair.fixed} were plain enough to correct without asking (the old employer is on each person's timeline); these are the ones that were not.`
+                : ""}{" "}
+              Your answer stands: no import changes it back.
+            </p>
+            <ol className="space-y-1">
+              {toCheck.items.map((f) => (
+                <li key={f.contactId} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/60 px-3 py-2" data-testid="employer-check-row">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <Link href={`/contacts/${f.contactId}`} className="truncate text-[13px] font-medium hover:underline">
+                      {f.displayName}
+                    </Link>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {f.title ?? "—"} · filed under {f.stored ?? "no employer"}
+                    </span>
+                  </span>
+                  <EmployerCheckButtons contactId={f.contactId} company={f.company} />
+                </li>
+              ))}
+            </ol>
+            {toCheck.total > toCheck.items.length ? (
+              <p className="text-xs text-muted-foreground">{toCheck.total - toCheck.items.length} more after these.</p>
+            ) : null}
+          </section>
+        ) : null}
 
         <section className="space-y-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add a firm</h2>

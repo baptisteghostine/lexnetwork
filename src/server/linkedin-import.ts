@@ -256,6 +256,15 @@ function upsertWorkHistory(
         .where(eq(workHistory.id, same.id))
         .run();
     }
+    // The same house under a plainer name ("Goldman Sachs" where the row
+    // still says "Goldman Sachs | INSEAD MBA"): the headline's own row
+    // takes the spelling the contact now has.
+    if (same.source === SOURCE && normalized.length < same.companyNormalized.length) {
+      db.update(workHistory)
+        .set({ company: row.company, companyNormalized: normalized })
+        .where(eq(workHistory.id, same.id))
+        .run();
+    }
     return;
   }
   // A different employer. What ended is the headline's own row, and any

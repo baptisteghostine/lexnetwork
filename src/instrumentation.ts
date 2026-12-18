@@ -24,11 +24,15 @@ export async function register(): Promise<void> {
       recordBoot({ migrated: false, failed: true });
       console.error("[rolo] migration on boot failed:", err);
     }
-    // Job changes that are not news are cleared before anything reads
-    // them (SPEC §5, 2026-12-18; the scheduler repeats this). A failure
-    // here is logged and never keeps the server from starting.
+    // Two passes over what earlier versions stored (2026-12-18): employers
+    // a headline was misread into (once per database, SPEC §9g), and job
+    // changes that are not news (SPEC §5; the scheduler repeats this one).
+    // A failure here is logged and never keeps the server from starting.
     try {
+      const { repairHeadlineEmployersOnce } = await import("@/server/employer-repair");
       const { settleOpenChanges } = await import("@/server/changes-core");
+      const repaired = repairHeadlineEmployersOnce();
+      if (repaired) console.log(`[rolo] employers re-read from headlines: ${repaired.fixed} corrected, ${repaired.toCheck} left for the owner to check`);
       const cleared = settleOpenChanges();
       const n = cleared.reworded + cleared.headline_title + cleared.expired;
       if (n > 0) console.log(`[rolo] job changes cleared from Today: ${cleared.reworded} reworded, ${cleared.headline_title} headline titles, ${cleared.expired} older than the shelf life`);

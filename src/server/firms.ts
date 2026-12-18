@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth";
 import { isEmailPattern } from "@/lib/outreach/email-pattern";
 import { acceptGuess, confirmGuess, dismissGuess } from "@/server/email-guess-core";
+import { acceptEmployer, keepEmployer } from "@/server/employer-repair";
 import { setFirmEmailFormat, setFirmTier } from "@/server/firms-core";
 
 // The owner's side of firms and address guesses (SPEC §17). Every export
@@ -67,4 +68,24 @@ export async function setFirmFormatAction(company: string, domain: string, patte
   if (!res.ok) return { ok: false, error: res.error };
   refresh();
   return { ok: true, message: res.after.emailDomain ? `Saved for ${res.name}.` : `Forgotten for ${res.name}.` };
+}
+
+/** "Employers to check" on the Firms page (SPEC §9g): the owner says where someone works. */
+export async function acceptEmployerAction(contactId: number, company: string): Promise<FirmActionResult> {
+  await requireAuth();
+  if (!Number.isInteger(contactId)) return { ok: false, error: "Unknown contact." };
+  const res = acceptEmployer(contactId, String(company ?? ""));
+  if (!res.ok) return res;
+  refresh(contactId);
+  return { ok: true };
+}
+
+/** …or says to leave it as it is. */
+export async function keepEmployerAction(contactId: number, company: string): Promise<FirmActionResult> {
+  await requireAuth();
+  if (!Number.isInteger(contactId)) return { ok: false, error: "Unknown contact." };
+  const res = keepEmployer(contactId, String(company ?? ""));
+  if (!res.ok) return res;
+  refresh(contactId);
+  return { ok: true };
 }

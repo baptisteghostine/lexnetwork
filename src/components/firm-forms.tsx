@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EMAIL_PATTERN_EXAMPLE, EMAIL_PATTERNS, type EmailPattern } from "@/lib/outreach/email-pattern";
-import { setFirmFormatAction, setFirmTierAction, type FirmActionResult } from "@/server/firms";
+import { acceptEmployerAction, keepEmployerAction, setFirmFormatAction, setFirmTierAction, type FirmActionResult } from "@/server/firms";
 
 // The Firms page's forms (SPEC §17): a firm's tier and its address format.
 
@@ -151,5 +151,23 @@ export function AddFirmForm({ companies, tiers }: { companies: string[]; tiers: 
       </div>
       <Result result={result} />
     </form>
+  );
+}
+
+/** One "employer to check" row's two answers (SPEC §9g). */
+export function EmployerCheckButtons({ contactId, company }: { contactId: number; company: string }) {
+  const [pending, startTransition] = useTransition();
+  const [result, setResult] = useState<FirmActionResult | null>(null);
+  const run = (fn: () => Promise<FirmActionResult>) => startTransition(async () => setResult(await fn()));
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      <Button variant="outline" size="sm" className="h-7 text-xs" disabled={pending} onClick={() => run(() => acceptEmployerAction(contactId, company))}>
+        Works at {company.length > 28 ? `${company.slice(0, 27)}…` : company}
+      </Button>
+      <button type="button" className="text-xs text-muted-foreground hover:text-foreground" disabled={pending} onClick={() => run(() => keepEmployerAction(contactId, company))}>
+        Keep as is
+      </button>
+      {result && !result.ok ? <span role="alert" className="text-xs text-destructive">{result.error}</span> : null}
+    </span>
   );
 }
