@@ -178,8 +178,9 @@ function wholeProfile(slug: string, description: string | null): unknown {
         $type: "com.linkedin.voyager.dash.identity.profile.Profile",
         entityUrn: `urn:li:fsd_profile:${slug}`,
         publicIdentifier: slug,
+        // Everyone the run reads here was added with this surname.
         firstName: "E2E",
-        lastName: slug,
+        lastName: "Backfill",
         summary: `About ${slug}.`,
         geoLocation: { "*geo": "urn:li:fsd_geo:1" },
         "*profilePositionGroups": "urn:li:collectionResponse:p",
@@ -270,7 +271,7 @@ async function mountExtension(page: import("playwright/test").Page, request: imp
     /** A new run in a freshly loaded tab, as the next day's would be. */
     reload: load,
     run: async () => (await page.evaluate(() => (window as unknown as { __run: (t: string) => Promise<unknown> }).__run("startEnrich"))) as Run,
-    memory: async () => await page.evaluate(() => (window as unknown as { __store: { profileRequests?: { working: string | null; refused: string[]; noneFor: string | null } } }).__store.profileRequests),
+    memory: async () => await page.evaluate(() => (window as unknown as { __store: { profileRequests?: { working: string | null; refusedFor: string | null; noneFor: string | null } } }).__store.profileRequests),
   };
 }
 
@@ -295,7 +296,7 @@ function queueForReading(people: [name: string, slug: string][]): number[] {
 
 const topOfProfile = (slug: string): unknown => ({
   included: [
-    { $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: "E2E", lastName: slug, geoLocation: { "*geo": "urn:li:fsd_geo:2" } },
+    { $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: "E2E", lastName: "Backfill", geoLocation: { "*geo": "urn:li:fsd_geo:2" } },
     { $type: "com.linkedin.voyager.dash.common.Geo", entityUrn: "urn:li:fsd_geo:2", defaultLocalizedName: "Paris, Île-de-France, France" },
   ],
 });
@@ -325,7 +326,7 @@ test("the extension's profile run finds the request that works, reads each perso
   expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities-35"))).toHaveLength(3);
   expect(ext.asked.every((u) => u.startsWith("/voyager/api/identity/"))).toBe(true);
   expect(ext.asked).toHaveLength(4);
-  expect(await ext.memory()).toMatchObject({ working: "dash-full-35", refused: [] });
+  expect(await ext.memory()).toMatchObject({ working: "dash-full-35", refusedFor: null });
 
   // What Rolo holds now.
   expect(withDb((db) => db.prepare("SELECT title, company, description, source FROM work_history WHERE contact_id = ?").all(tmt))).toEqual([
@@ -364,6 +365,7 @@ test("when no request returns a whole profile the run says so, keeps filling in 
   expect(first.result).toMatchObject({ whole: 0, mode: "places" });
   expect(first.result?.warning).toMatch(/Career history could not be read/);
   expect(first.result?.warning).toMatch(/dash-full-93: answered without career sections/);
+  expect(first.result?.attempted).toBe(4);
   // Three people were tried on every request Rolo names; nobody after them.
   expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities"))).toHaveLength(6);
   expect(ext.asked.filter((u) => u.includes("/profileView"))).toHaveLength(3);
@@ -387,29 +389,92 @@ test("when no request returns a whole profile the run says so, keeps filling in 
   expect(ext.asked.slice(before).some((u) => u.includes("FullProfileWithEntities"))).toBe(false);
 });
 
-test("a request LinkedIn refuses stops the run and is never sent again", async ({ page, request }) => {
+test("a refusal stops the run, and no other whole-profile request is tried because of it — then or later", async ({ page, request }) => {
   withDb((db) => db.prepare("DELETE FROM sync_runs WHERE file_name LIKE 'profile-shape-%'").run());
   const [id] = queueForReading([["Rae", "e2e-refused"]]);
+  // The first request Rolo names is refused; the second would have worked.
   const ext = await mountExtension(page, request, (url) => {
     if (url.search.includes("FullProfileWithEntities-93")) return { status: 403 };
     if (url.search.includes("FullProfileWithEntities-35")) return { body: wholeProfile("e2e-refused", "Software coverage.") };
+    if (url.search.includes("WebTopCardCore")) return { body: topOfProfile("e2e-refused") };
     return { status: 404 };
   });
 
   const first = await ext.run();
   expect(first.ok).toBe(false);
   expect(first.error).toMatch(/LinkedIn refused the request \(HTTP 403\)/);
-  // One request, then nothing: no other request was tried on the strength of a refusal.
+  // One request, then nothing.
   expect(ext.asked).toHaveLength(1);
   expect(withDb((db) => db.prepare("SELECT career_checked_at AS c, location_checked_at AS l FROM contacts WHERE id = ?").get(id))).toEqual({ c: null, l: null });
-  expect(await ext.memory()).toMatchObject({ working: null, refused: ["dash-full-93"] });
+  expect(await ext.memory()).toMatchObject({ working: null, refusedFor: "dash-full-93,dash-full-35,legacy-view" });
 
-  // Another day, another run: the refused request is left out, and the next one works.
+  // Another day: the request that would have worked is not tried on the
+  // strength of the refusal. Places are read as they always were, and the
+  // run says why career history is not.
   await ext.reload();
   const second = await ext.run();
-  expect(second.result).toMatchObject({ whole: 1, mode: "career" });
-  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities-93"))).toHaveLength(1);
-  expect(await ext.memory()).toMatchObject({ working: "dash-full-35", refused: ["dash-full-93"] });
+  expect(second.result).toMatchObject({ whole: 0, mode: "places", attempted: 1 });
+  expect(second.result?.warning).toMatch(/LinkedIn refused a request Rolo named/);
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities"))).toHaveLength(1);
+  expect(withDb((db) => db.prepare("SELECT location, career_checked_at AS c FROM contacts WHERE id = ?").get(id))).toEqual({ location: "Paris, Île-de-France, France", c: null });
+});
+
+test("when every whole-profile request fails outright, the run falls back to places instead of stopping", async ({ page, request }) => {
+  withDb((db) => db.prepare("DELETE FROM sync_runs WHERE file_name LIKE 'profile-shape-%'").run());
+  const ids = queueForReading([
+    ["Eli", "e2e-fail-1"],
+    ["Fay", "e2e-fail-2"],
+    ["Gus", "e2e-fail-3"],
+    ["Hal", "e2e-fail-4"],
+  ]);
+  // Found by review: plain errors on all three used to end the run with nothing remembered.
+  const ext = await mountExtension(page, request, (url) => {
+    if (url.search.includes("WebTopCardCore")) return { body: topOfProfile(url.searchParams.get("memberIdentity") ?? "") };
+    return { status: url.search.includes("FullProfileWithEntities") ? 400 : 404 };
+  });
+  const first = await ext.run();
+  expect(first.error).toBeUndefined();
+  expect(first.result).toMatchObject({ mode: "places", whole: 0, attempted: 4, located: 1 });
+  expect(first.result?.warning).toMatch(/dash-full-93: HTTP 400; dash-full-35: HTTP 400; legacy-view: HTTP 404/);
+  // Three people tried on the three requests, then the fourth read the old way.
+  expect(ext.asked.filter((u) => u.includes("FullProfileWithEntities"))).toHaveLength(6);
+  expect(ext.asked.filter((u) => u.includes("WebTopCardCore"))).toHaveLength(1);
+  expect(ext.asked).toHaveLength(10);
+  // Nobody who got no answer is marked as anything.
+  expect(withDb((db) => db.prepare(`SELECT location_checked_at IS NOT NULL AS l, career_checked_at AS c FROM contacts WHERE id IN (${ids.join(",")}) ORDER BY id`).all())).toEqual([
+    { l: 0, c: null },
+    { l: 0, c: null },
+    { l: 0, c: null },
+    { l: 1, c: null },
+  ]);
+  expect(await ext.memory()).toMatchObject({ working: null, noneFor: "dash-full-93,dash-full-35,legacy-view" });
+});
+
+test("a profile with nothing on it is marked as read only once a later one shows the reader still works", async ({ page, request }) => {
+  const [before, withRole, after] = queueForReading([
+    ["Ivy", "e2e-empty-before"],
+    ["Jon", "e2e-has-role"],
+    ["Kit", "e2e-empty-after"],
+  ]);
+  const emptyProfile = (slug: string): unknown => ({
+    included: [{ $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: "E2E", lastName: "Backfill", "*profilePositionGroups": "urn:li:collectionResponse:none" }],
+  });
+  const ext = await mountExtension(page, request, (url) => {
+    const slug = url.searchParams.get("memberIdentity") ?? "";
+    if (!url.search.includes("FullProfileWithEntities-93")) return { status: 404 };
+    return { body: slug === "e2e-has-role" ? wholeProfile(slug, "Industrials coverage.") : emptyProfile(slug) };
+  });
+  const run = await ext.run();
+  expect(run.error).toBeUndefined();
+  expect(run.result).toMatchObject({ attempted: 3, whole: 1, roles: 1, mode: "career" });
+  expect(ext.asked).toHaveLength(3);
+  expect(withDb((db) => db.prepare("SELECT id, career_checked_at IS NOT NULL AS read FROM contacts WHERE id IN (?, ?, ?) ORDER BY id").all(before, withRole, after))).toEqual([
+    // Empty, and the next person read in full: that was about them.
+    { id: before, read: 1 },
+    { id: withRole, read: 1 },
+    // Empty, and nothing after it to say the reader still works: asked again in a week.
+    { id: after, read: 0 },
+  ]);
 });
 
 test("an employer Rolo is unsure of waits on the Firms page for the owner's answer", async ({ page }) => {

@@ -84,12 +84,13 @@ export function employerFindings(): EmployerFinding[] {
         titleFromHeadline: r.title_source === "linkedin" && HEADLINE_RUN_KINDS.has(r.title_kind ?? ""),
         companyFromHeadline: r.company_source === "linkedin" && HEADLINE_RUN_KINDS.has(r.company_kind ?? ""),
         sameHeadline: r.title_run !== null && r.title_run === r.company_run,
-        // No record of who set it is not the owner's word; any other named source is.
-        companyOwned: r.company !== null && r.company_source !== null && r.company_source !== "linkedin",
+        // No record of who set it is not the owner's word; any other named
+        // source is — and so is an employer the owner cleared.
+        companyOwned: r.company_source !== null && r.company_source !== "linkedin",
       },
       firms
     );
-    const owned = r.company !== null && r.company_source !== null && r.company_source !== "linkedin";
+    const owned = r.company_source !== null && r.company_source !== "linkedin";
     const held = currentRole.get(r.id);
     const finding: EmployerReading | null =
       reading?.kind === "fix"
@@ -129,7 +130,8 @@ function setEmployer(contactId: number, company: string, source: "linkedin" | "u
       .all();
     const already = currents.find((c) => sameEmployer(c.companyNormalized, key));
     const oldKey = old ? normalizeForChange("company", old) : null;
-    const misread = currents.find((c) => c.source === "linkedin" && c.id !== already?.id && (oldKey === null || c.companyNormalized === oldKey));
+    // Only the row that names the employer being corrected; with no employer recorded there is none.
+    const misread = oldKey === null ? undefined : currents.find((c) => c.source === "linkedin" && c.id !== already?.id && c.companyNormalized === oldKey);
     if (misread && already) {
       // Rolo's own reading of the headline, and the real job is already here.
       db.delete(workHistory).where(eq(workHistory.id, misread.id)).run();
@@ -142,7 +144,8 @@ function setEmployer(contactId: number, company: string, source: "linkedin" | "u
     }
 
     // On the timeline, never on Today: it was read again, nobody moved.
-    if (old) {
+    // A firm that only lost the rest of a headline leaves no line at all.
+    if (old && !sameHouse(old, company)) {
       db.insert(contactChanges)
         .values({ contactId, field: "company", oldValue: old, newValue: company, source, detectedAt: now, dismissedAt: now, notifiedAt: now })
         .run();

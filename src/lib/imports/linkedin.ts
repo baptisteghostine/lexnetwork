@@ -23,6 +23,12 @@ export type LinkedInConnection = {
    * but never counts as a title change against one (SPEC §5, 2026-09-19).
    */
   titleFromHeadline?: boolean;
+  /**
+   * The headline itself, when that is what `company` and `position` were
+   * read from. Never stored; it lets the planner tell a headline that is
+   * being read differently from a person who moved (SPEC §5, re-read rule).
+   */
+  headline?: string | null;
   connectedOn: string | null;
   /**
    * Freeform, as LinkedIn writes it ("Zurich, Zurich, Switzerland") and in

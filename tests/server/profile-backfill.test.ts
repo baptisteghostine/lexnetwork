@@ -26,6 +26,8 @@ let changes: typeof import("@/server/changes-core");
 let tools: typeof import("@/server/agent/tools");
 let firms: typeof import("@/server/firms-core");
 let route: typeof import("@/app/api/linkedin/enrich/route");
+let importer: typeof import("@/server/linkedin-import");
+let voyager: typeof import("@/lib/linkedin/voyager");
 
 function ins(table: string, row: Record<string, unknown>): number {
   const keys = Object.keys(row);
@@ -34,9 +36,12 @@ function ins(table: string, row: Record<string, unknown>): number {
 const rows = <T = Record<string, unknown>>(sql: string, ...p: unknown[]) => rawDb.prepare(sql).all(...p) as T[];
 const one = <T = Record<string, unknown>>(sql: string, ...p: unknown[]) => rawDb.prepare(sql).get(...p) as T;
 
+const nameOf = new Map<string, [string, string]>();
+
 /** A contact as an extension sync would have left them: title and company cut from a headline. */
 function person(name: string, slug: string, title: string | null, company: string | null, extra: Record<string, unknown> = {}, from: "headline" | "zip" | "user" = "headline"): number {
   const [first, ...rest] = name.split(" ");
+  nameOf.set(slug, [first, rest.join(" ")]);
   const cid = ins("contacts", { first_name: first, last_name: rest.join(" ") || null, display_name: name, title, company, created_at: NOW - 100 * DAY, updated_at: NOW - 100 * DAY, ...extra });
   ins("contact_socials", { contact_id: cid, platform: "linkedin", url: `https://www.linkedin.com/in/${slug}`, source: "linkedin", created_at: NOW - 100 * DAY });
   const run = from === "user" ? null : ins("sync_runs", { kind: from === "headline" ? "linkedin_extension_sync" : "linkedin_import", status: "success", started_at: NOW - 100 * DAY });
@@ -59,8 +64,8 @@ function profile(slug: string, opts: { roles?: { title: string; company: string;
         $type: "com.linkedin.voyager.dash.identity.profile.Profile",
         entityUrn: `urn:li:fsd_profile:${slug}`,
         publicIdentifier: slug,
-        firstName: "X",
-        lastName: "Y",
+        firstName: nameOf.get(slug)?.[0] ?? "Unknown",
+        lastName: nameOf.get(slug)?.[1] ?? "Person",
         summary: opts.about ?? null,
         geoLocation: opts.place ? { "*geo": "urn:li:fsd_geo:1" } : null,
         "*profilePositionGroups": "urn:li:collectionResponse:p",
@@ -81,7 +86,7 @@ function profile(slug: string, opts: { roles?: { title: string; company: string;
 
 const topCard = (slug: string, place: string): unknown => ({
   included: [
-    { $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: "X", lastName: "Y", geoLocation: { "*geo": "urn:li:fsd_geo:1" } },
+    { $type: "com.linkedin.voyager.dash.identity.profile.Profile", publicIdentifier: slug, firstName: nameOf.get(slug)?.[0] ?? "Unknown", lastName: nameOf.get(slug)?.[1] ?? "Person", geoLocation: { "*geo": "urn:li:fsd_geo:1" } },
     { $type: "com.linkedin.voyager.dash.common.Geo", entityUrn: "urn:li:fsd_geo:1", defaultLocalizedName: place },
   ],
 });
@@ -116,6 +121,8 @@ beforeAll(async () => {
   tools = await import("@/server/agent/tools");
   firms = await import("@/server/firms-core");
   route = await import("@/app/api/linkedin/enrich/route");
+  importer = await import("@/server/linkedin-import");
+  voyager = await import("@/lib/linkedin/voyager");
 });
 
 beforeEach(() => {
@@ -158,7 +165,7 @@ describe("whose profile is read first", () => {
   });
 
   it("serves an older extension places only, and never people who are due only for their career", async () => {
-    const located = person("Has Place", "has-place", "Analyst", "Acme", { location: "London", location_checked_at: NOW - DAY });
+    const located = person("Has Place", "has-place", "Analyst", "Acme", { location: "London", location_checked_at: NOW - 30 * DAY });
     person("No Place", "no-place", "Analyst", "Acme");
     const v1 = await post({ action: "next", batchSize: 10 });
     expect((v1.data.profiles as { publicIdentifier: string }[]).map((p) => p.publicIdentifier)).toEqual(["no-place"]);
@@ -169,6 +176,9 @@ describe("whose profile is read first", () => {
     const v2 = await post({ action: "next", v: 2, batchSize: 10 });
     expect((v2.data.profiles as unknown[]).length).toBe(2);
     expect(located).toBeGreaterThan(0);
+    // Someone asked about within the week whose career is still unread waits out the week.
+    rawDb.prepare("UPDATE contacts SET location_checked_at = ? WHERE id = ?").run(Date.now() - DAY, located);
+    expect(((await post({ action: "next", v: 2, batchSize: 10 })).data.profiles as unknown[]).length).toBe(1);
   });
 
   it("puts someone back in the queue when their employer changes after their profile was read", () => {
@@ -267,12 +277,57 @@ describe("a whole profile", () => {
     expect(one("SELECT location, bio FROM contacts WHERE id = ?", id)).toEqual({ location: "Zurich", bio: "Met at the conference." });
   });
 
-  it("does not mark a career as read on the strength of a top card", async () => {
+  it("does not mark a career as read on the strength of a top card: the person is asked about again in a week", async () => {
     const id = person("Card Only", "card-only", "Analyst", "Acme");
     const res = await post({ action: "profile", v: 2, publicIdentifier: "card-only", payload: topCard("card-only", "Paris, France") });
     expect(res.data).toMatchObject({ known: true, shape: "card", read: { roles: 0, location: true } });
-    expect(one("SELECT location, career_checked_at AS c FROM contacts WHERE id = ?", id)).toMatchObject({ location: "Paris, France", c: null });
-    expect(enrich.enrichCandidates(NOW).map((c) => c.contactId)).toEqual([id]);
+    expect(one("SELECT location FROM contacts WHERE id = ?", id)).toEqual({ location: "Paris, France" });
+    expect(enrich.enrichCandidates(NOW + DAY).map((c) => c.contactId)).toEqual([]);
+    expect(enrich.enrichCandidates(Date.now() + 8 * DAY).map((c) => c.contactId)).toEqual([id]);
+    expect(one("SELECT career_checked_at AS c FROM contacts WHERE id = ?", id)).toEqual({ c: null });
+    expect(enrich.careerCounts().profilesRead).toBe(0);
+    expect(rows("SELECT id FROM sync_runs WHERE file_name LIKE 'profiles-read-%'")).toEqual([]);
+  });
+
+  it("a whole profile with nothing on it is not taken for a career read", async () => {
+    // Found by review: LinkedIn keeping the sections and renaming a field
+    // inside them would otherwise stamp everyone as read with nothing gained.
+    const id = person("Sam Quiet", "sam-quiet", "Analyst", "Acme");
+    const res = await post({ action: "profile", v: 2, publicIdentifier: "sam-quiet", payload: profile("sam-quiet") });
+    expect(res.data).toMatchObject({ known: true, shape: "full", empty: true, gained: false });
+    expect(enrich.enrichCandidates(Date.now() + 8 * DAY).map((c) => c.contactId)).toEqual([id]);
+    // Once the run has read someone else in full, the extension marks them.
+    await post({ action: "missing", v: 2, identifiers: ["sam-quiet"] });
+    expect(enrich.enrichCandidates(Date.now() + 8 * DAY)).toEqual([]);
+  });
+
+  it("writes nothing from an answer that is not about the person asked for", async () => {
+    // Found by review. No record for them at all:
+    const id = person("Asked For", "asked-for", "Analyst", "Acme");
+    const stray = { included: [{ title: "Partner", companyName: "Somewhere", dateRange: { start: { year: 2020 } }, description: "x" }, { title: "Analyst", companyName: "Elsewhere", dateRange: { start: { year: 2018 }, end: { year: 2020 } } }] };
+    expect((await post({ action: "profile", v: 2, publicIdentifier: "asked-for", payload: stray })).data).toMatchObject({ shape: "card", read: { roles: 0 } });
+    // …or the address now belongs to somebody with another name:
+    nameOf.set("asked-for", ["Completely", "Different"]);
+    const other = await post({ action: "profile", v: 2, publicIdentifier: "asked-for", payload: profile("asked-for", { about: "Not them.", roles: [{ title: "CEO", company: "Other Co", start: [2020, 1] }] }) });
+    expect(other.data).toMatchObject({ otherPerson: true, gained: false });
+    expect(one("SELECT bio, company FROM contacts WHERE id = ?", id)).toEqual({ bio: null, company: "Acme" });
+    expect(rows("SELECT company FROM work_history WHERE contact_id = ?", id)).toEqual([{ company: "Acme" }]);
+    // A married name or a nickname still shares a word.
+    nameOf.set("asked-for", ["Asked", "Newname"]);
+    expect((await post({ action: "profile", v: 2, publicIdentifier: "asked-for", payload: profile("asked-for", { about: "Them." }) })).data).toMatchObject({ gained: true });
+  });
+
+  it("a second read does not add the role again when the profile spells the firm more fully", async () => {
+    // Found by review: the headline says "Goldman Sachs", the profile "Goldman Sachs International".
+    const id = person("Gia Suffix", "gia-suffix", "Analyst", "Goldman Sachs");
+    const payload = () => profile("gia-suffix", { roles: [{ title: "Analyst", company: "Goldman Sachs International", start: [2023, 7] }] });
+    await post({ action: "profile", v: 2, publicIdentifier: "gia-suffix", payload: payload() });
+    await post({ action: "profile", v: 2, publicIdentifier: "gia-suffix", payload: payload() });
+    await post({ action: "profile", v: 2, publicIdentifier: "gia-suffix", payload: payload() });
+    expect(rows("SELECT company, title, start_date, is_current, source FROM work_history WHERE contact_id = ?", id)).toEqual([
+      // One row, under the spelling the contact's company has.
+      { company: "Goldman Sachs", title: "Analyst", start_date: "2023-07", is_current: 1, source: "linkedin_profile" },
+    ]);
   });
 
   it("never creates anyone, and refuses what is not a profile", async () => {
@@ -370,9 +425,9 @@ describe("employers a headline was misread into", () => {
     expect(rows("SELECT company, is_current FROM work_history WHERE contact_id = ?", shaan)).toEqual([{ company: "Lazard", is_current: 1 }]);
     expect(rows("SELECT company FROM work_history WHERE contact_id = ?", jordi)).toEqual([{ company: "Goldman Sachs" }]);
     // On the timeline, never on Today or in an email.
+    // (A firm that only lost the rest of a headline leaves no line.)
     expect(rows("SELECT contact_id, old_value, new_value, dismissed_at IS NOT NULL AS dismissed, notified_at IS NOT NULL AS notified FROM contact_changes ORDER BY contact_id")).toEqual([
       { contact_id: shaan, old_value: "Imperial College London", new_value: "Lazard", dismissed: 1, notified: 1 },
-      { contact_id: jordi, old_value: "Goldman Sachs | INSEAD MBA | CFA Charterholder", new_value: "Goldman Sachs", dismissed: 1, notified: 1 },
     ]);
     // Once per database.
     expect(repair.repairHeadlineEmployersOnce()).toBeNull();
@@ -385,6 +440,57 @@ describe("employers a headline was misread into", () => {
     expect(open.items.map((f) => [f.contactId, f.company])).toEqual([[zip, "ClientCo"]]);
     expect(repair.keepEmployer(zip, "ClientCo")).toEqual({ ok: true });
     expect(repair.employersToCheck().total).toBe(0);
+  });
+
+  it("leaves alone what a headline reads the same way today, however many firms it names", () => {
+    // Found by review: each of these was "corrected" to the wrong firm.
+    const twoAts = person("Two Ats", "two-ats", "VP at Foo", "Bar");
+    const left = person("Left Gs", "left-gs", "Ex-Analyst at Goldman Sachs | Associate", "KKR");
+    const student = person("Student First", "student-first", "MSc Finance student at London Business School | Incoming IB Analyst", "Goldman Sachs");
+    const cleared = person("Owner Cleared", "owner-cleared", "TMT M&A @ Lazard | Economics", null);
+    ins("contact_field_sources", { contact_id: cleared, field: "company", source: "user", updated_at: NOW });
+    expect(repair.repairHeadlineEmployers()).toMatchObject({ fixed: 0, toCheck: 0 });
+    expect(rows("SELECT id, company FROM contacts ORDER BY id")).toEqual([
+      { id: twoAts, company: "Bar" },
+      { id: left, company: "KKR" },
+      { id: student, company: "Goldman Sachs" },
+      { id: cleared, company: null },
+    ]);
+    expect(one("SELECT source FROM contact_field_sources WHERE contact_id = ? AND field = 'company'", cleared)).toEqual({ source: "user" });
+  });
+
+  it("the next sync corrects a misread employer without a card, in place, and still reports a real move", () => {
+    // Found by review: someone first imported from the export file (a real
+    // title) whose company a later headline rewrote — the pass cannot
+    // vouch for them, and the sync used to raise "Imperial → Lazard".
+    const id = person("Zip First", "zip-first", "Analyst", "Imperial College London");
+    const zipRun = ins("sync_runs", { kind: "linkedin_import", status: "success", started_at: NOW - 200 * DAY });
+    rawDb.prepare("UPDATE contact_field_sources SET sync_run_id = ? WHERE contact_id = ? AND field = 'title'").run(zipRun, id);
+    const two = person("Two Firms", "two-firms", "Analyst", "Charity X");
+    const mover = person("Real Mover", "real-mover", "Analyst", "Lazard");
+    expect(repair.repairHeadlineEmployers()).toMatchObject({ fixed: 0 });
+
+    const sync = (rowsIn: { slug: string; first: string; last: string; headline: string }[]) =>
+      importer.executeLinkedInRows({
+        connections: rowsIn.map((r) => voyager.voyagerToConnection({ publicIdentifier: r.slug, firstName: r.first, lastName: r.last, headline: r.headline, connectedAt: null })),
+        messages: [],
+        ownerName: null,
+        runKind: "linkedin_extension_sync",
+      });
+    const { report } = sync([
+      { slug: "zip-first", first: "Zip", last: "First", headline: "TMT M&A @ Lazard | Economics @ Imperial College London" },
+      { slug: "two-firms", first: "Two", last: "Firms", headline: "Analyst at Lazard | Board member at Charity X" },
+      { slug: "real-mover", first: "Real", last: "Mover", headline: "Associate at Evercore" },
+    ]);
+    expect(report.jobChanges.map((c) => [c.contactId, c.old, c.new])).toEqual([[mover, "Lazard", "Evercore"]]);
+    expect(one("SELECT company, title FROM contacts WHERE id = ?", id)).toEqual({ company: "Lazard", title: "Analyst" });
+    // One current job, the one that was misread, corrected where it stood — nothing ended.
+    expect(rows("SELECT company, is_current, end_date FROM work_history WHERE contact_id = ?", id)).toEqual([{ company: "Lazard", is_current: 1, end_date: null }]);
+    // Two firms they could be at: left as it was, for the owner.
+    expect(one("SELECT company FROM contacts WHERE id = ?", two)).toEqual({ company: "Charity X" });
+    expect(rows("SELECT contact_id FROM contact_changes WHERE dismissed_at IS NULL")).toEqual([{ contact_id: mover }]);
+    // The same sync again changes nothing.
+    expect(sync([{ slug: "zip-first", first: "Zip", last: "First", headline: "TMT M&A @ Lazard | Economics @ Imperial College London" }]).report.stats).toMatchObject({ unchanged: 1, updated: 0 });
   });
 
   it("does not put someone back at a firm their first headline named", () => {

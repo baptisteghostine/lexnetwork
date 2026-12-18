@@ -49,7 +49,25 @@ describe("readEmployer — only the owner can say", () => {
   });
 
   it("reads a later part exactly as a fresh headline would be read", () => {
-    expect(readEmployer(fromHeadline("Economics & Data Science | TMT M&A @ Lazard", "Imperial College London"))).toMatchObject({ kind: "fix", company: "Lazard" });
+    expect(readEmployer(fromHeadline("Economics & Data Science | TMT M&A @ Lazard | MSc", "Imperial College London"))).toMatchObject({ kind: "fix", company: "Lazard" });
+  });
+
+  it("puts the headline back together before reading it", () => {
+    // Found by review: the title alone still holds an "at" that never named the employer.
+    expect(readEmployer(fromHeadline("VP at Foo", "Bar"))).toBeNull();
+    expect(readEmployer(fromHeadline("Head of Growth at Scale", "Stripe | Angel investor"))).toMatchObject({ kind: "fix", company: "Stripe" });
+    expect(readEmployer(fromHeadline("Investment Banking at Goldman Sachs, previously", "Lazard"))).toBeNull();
+  });
+
+  it("leaves someone where they are when the other firm is one they left, or where they study", () => {
+    expect(readEmployer(fromHeadline("Ex-Analyst at Goldman Sachs | Associate", "KKR"))).toBeNull();
+    expect(readEmployer(fromHeadline("MSc Finance student at London Business School | Incoming IB Analyst", "Goldman Sachs"))).toBeNull();
+    expect(readEmployer(fromHeadline("Alumnus at INSEAD | Partner", "Dawn Capital"))).toBeNull();
+    expect(readEmployer(fromHeadline("Good at numbers | Analyst", "Lazard"))).toBeNull();
+  });
+
+  it("asks when the headline names two firms the person could be at", () => {
+    expect(readEmployer(fromHeadline("Analyst at Lazard | Board member", "Charity X"))).toMatchObject({ kind: "check", company: "Lazard" });
   });
 
   it("asks when the title and the company are from two different headlines", () => {
@@ -79,8 +97,9 @@ describe("readEmployer — only the owner can say", () => {
 });
 
 describe("readEmployer — left alone", () => {
-  it("never questions what the owner set", () => {
+  it("never questions what the owner set, or cleared", () => {
     expect(readEmployer({ ...fromHeadline("TMT M&A @ Lazard | Economics", "Imperial College London"), companyOwned: true })).toBeNull();
+    expect(readEmployer({ ...fromHeadline("TMT M&A @ Lazard | Economics", null), companyOwned: true })).toBeNull();
   });
 
   it("has nothing to say about a plain title", () => {

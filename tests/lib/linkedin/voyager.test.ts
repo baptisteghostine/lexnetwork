@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import {
   linkedInUrlFromIdentifier,
   parseConnectionsResponse,
+  legacySplitHeadline,
+  readHeadline,
   splitHeadline,
   voyagerToConnection,
 } from "@/lib/linkedin/voyager";
@@ -154,6 +156,37 @@ describe("splitHeadline", () => {
     expect(splitHeadline("Formerly VP at Acme")).toEqual({ title: "Formerly VP at Acme", company: null });
     // "Ex-" before a firm says where they were, not that this job is over.
     expect(splitHeadline("Ex-McKinsey consultant at Stripe")).toEqual({ title: "Ex-McKinsey consultant", company: "Stripe" });
+  });
+
+  it("lets a past role, a place of study and a non-firm stand back when several parts name something", () => {
+    // Found by review: "first part wins" filed each of these under the wrong one.
+    expect(splitHeadline("Ex-Analyst at Goldman Sachs | Associate at KKR").company).toBe("KKR");
+    expect(splitHeadline("MSc Finance student at London Business School | Incoming IB Analyst at Goldman Sachs").company).toBe("Goldman Sachs");
+    expect(splitHeadline("Alumnus at INSEAD | Partner at Dawn Capital").company).toBe("Dawn Capital");
+    expect(splitHeadline("Good at numbers | Analyst at Lazard")).toEqual({ title: "Good at numbers | Analyst", company: "Lazard" });
+    // Only study to go on: that is where they are.
+    expect(splitHeadline("MSc student at LSE | BSc at Bocconi").company).toBe("LSE");
+    // One firm named is the employer however the role is worded.
+    expect(splitHeadline("MBA Candidate at INSEAD").company).toBe("INSEAD");
+    expect(splitHeadline("Engineer at stripe").company).toBe("stripe");
+  });
+
+  it("says when it had to choose between two firms", () => {
+    expect(readHeadline("Analyst at Lazard | Board member at Charity X")).toEqual({ title: "Analyst", company: "Lazard", certain: false });
+    expect(readHeadline("TMT M&A @ Lazard | Economics @ Imperial College London").certain).toBe(true);
+    expect(readHeadline("Analyst at Lazard | Mentor at Lazard").certain).toBe(true);
+    expect(readHeadline("VP at Foo at Bar")).toEqual({ title: "VP at Foo", company: "Bar", certain: true });
+    expect(readHeadline("MSc student at LSE | BSc at Bocconi").certain).toBe(false);
+  });
+
+  it("remembers how a headline used to be read", () => {
+    expect(legacySplitHeadline("TMT M&A @ Lazard | Economics @ Imperial College London")).toEqual({
+      title: "TMT M&A @ Lazard | Economics",
+      company: "Imperial College London",
+    });
+    expect(legacySplitHeadline("Analyst at Goldman Sachs | INSEAD MBA").company).toBe("Goldman Sachs | INSEAD MBA");
+    expect(legacySplitHeadline("Rear Admiral")).toEqual({ title: "Rear Admiral", company: null });
+    expect(legacySplitHeadline(null)).toEqual({ title: null, company: null });
   });
 
   it("does not split on 'at' inside a word", () => {

@@ -356,11 +356,19 @@ export function planWorkHistory(stored: StoredRole[], captured: CapturedRole[], 
     const key = normalize(role.company);
     if (!key) continue;
     const exact = stored.filter((s) => s.companyNormalized === key && !taken.has(s.id));
+    // A role read off the profile before, at the same house: the first
+    // read may have taken over a headline's row, which keeps the
+    // headline's briefer spelling ("Goldman Sachs" for "Goldman Sachs
+    // International") so that it still matches the contact's company —
+    // and must be found again under it, or every later read adds the
+    // role a second time.
+    const readBefore = stored.filter((s) => s.source === PROFILE_SOURCE && !taken.has(s.id) && sameEmployer(s.companyNormalized, key));
     const match =
       // The same role, read before: same employer and start.
       exact.find((s) => s.source === PROFILE_SOURCE && sameStart(s.startDate, role.startDate)) ??
+      readBefore.find((s) => sameStart(s.startDate, role.startDate)) ??
       // …or, for the rare role with no start at all, the same title with none.
-      exact.find((s) => s.source === PROFILE_SOURCE && s.startDate === null && role.startDate === null && sameTitle(s, role)) ??
+      readBefore.find((s) => s.startDate === null && role.startDate === null && sameTitle(s, role)) ??
       // The row the imports keep from the headline — current, or ended when
       // the headline moved on. Its title is a headline and its start is the
       // day it was noticed, so neither is compared; the employer may be the

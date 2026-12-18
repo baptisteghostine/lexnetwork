@@ -129,7 +129,9 @@ export function enrichCandidates(now: number, opts: { career?: boolean } = {}): 
     if (byContact.has(r.contactId)) continue;
     const moved = career && r.careerCheckedAt !== null && (movedAt.get(r.contactId) ?? 0) > r.careerCheckedAt;
     const wantsLocation = r.locationCheckedAt === null || r.locationCheckedAt < stale;
-    const wantsCareer = career && (r.careerCheckedAt === null || r.careerCheckedAt < stale || moved);
+    // Asked within the week and still unread: the answer carried nothing.
+    const askedLately = r.locationCheckedAt !== null && r.locationCheckedAt > now - RETRY_UNREAD_AFTER_MS;
+    const wantsCareer = career && (moved || ((r.careerCheckedAt === null || r.careerCheckedAt < stale) && !askedLately));
     if (!wantsLocation && !wantsCareer) continue;
     const normalized = normalizeLinkedInUrl(r.url);
     const publicIdentifier = normalized
@@ -305,6 +307,9 @@ export function contactIdsFor(identifiers: string[]): Map<string, number> {
 
 // ---------- a whole profile (career history, 2026-12-18) ----------
 
+/** How soon someone whose profile gave nothing is asked about again. */
+export const RETRY_UNREAD_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
 export type ProfileApplied = {
   /** False when nobody in Rolo has this profile address any more. */
   known: boolean;
@@ -314,7 +319,28 @@ export type ProfileApplied = {
   /** Whether anything on the contact changed because of it. */
   gained: boolean;
   career: ProfileSectionsResult | null;
+  /**
+   * A whole profile with nothing on it — no role, no school, no About.
+   * Either the person filled nothing in, or the reader no longer matches
+   * what LinkedIn sends; one answer cannot tell. Not stamped as read —
+   * asked about again in a week — unless the extension marks them
+   * (`missing`) once a later profile has shown the reader still works.
+   */
+  empty?: boolean;
+  /** The profile at this address carries another name than the contact: nothing was written. */
+  otherPerson?: boolean;
 };
+
+/** Lower-case, accents off, split into words. */
+function nameWords(...parts: (string | null | undefined)[]): string[] {
+  return parts
+    .join(" ")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 1);
+}
 
 /** One row per day for the profiles read that day, so the run list and the overview can say what happened. */
 function tallyProfileRead(now: number, gained: boolean): void {
@@ -361,7 +387,20 @@ export function applyProfilePayload(publicIdentifier: string, payload: unknown, 
   if (contactId === undefined) return { known: false, shape: parsed.shape, read, gained: false, career: null };
 
   let gained = false;
-  const before = db.select({ location: contacts.location, company: contacts.company, title: contacts.title }).from(contacts).where(eq(contacts.id, contactId)).get();
+  const before = db
+    .select({ location: contacts.location, company: contacts.company, title: contacts.title, firstName: contacts.firstName, lastName: contacts.lastName, displayName: contacts.displayName })
+    .from(contacts)
+    .where(eq(contacts.id, contactId))
+    .get();
+  // A profile address can pass to someone else. When the profile's name
+  // shares no word with the contact's, it is another person: nothing of
+  // theirs is written, and the address is not asked about again for a while.
+  const theirs = parsed.name ? nameWords(parsed.name.first, parsed.name.last) : [];
+  const ours = nameWords(before?.firstName, before?.lastName, before?.displayName);
+  if (theirs.length > 0 && ours.length > 0 && !theirs.some((w) => ours.includes(w))) {
+    db.update(contacts).set({ locationCheckedAt: now, careerCheckedAt: now }).where(eq(contacts.id, contactId)).run();
+    return { known: true, shape: parsed.shape, read, gained: false, career: null, otherPerson: true };
+  }
   const sameText = (a: string | null | undefined, b: string) => (a ?? "").replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
   if (parsed.location !== null && !sameText(before?.location, parsed.location)) {
     // Through the import core, so an owner-typed location is a conflict and never overwritten.
@@ -418,16 +457,26 @@ export function applyProfilePayload(publicIdentifier: string, payload: unknown, 
     }
   }
 
+  const empty = parsed.shape === "full" && parsed.roles.length === 0 && parsed.schools.length === 0 && parsed.about === null;
+  const careerRead = parsed.shape === "full" && !empty;
+  // Nothing read — a top card, or a whole profile with nothing on it —
+  // leaves the career stamp as it was. The place stamp doubles as "last
+  // asked", and the queue waits a week before asking about someone again
+  // whose career is still unread (`enrichCandidates`): long enough that a
+  // few such people at its head cannot hold it up day after day, short
+  // enough that a reader LinkedIn has outgrown costs little.
   db.update(contacts)
-    .set({ locationCheckedAt: now, ...(parsed.shape === "full" ? { careerCheckedAt: now } : {}) })
+    .set({ locationCheckedAt: now, ...(careerRead ? { careerCheckedAt: now } : {}) })
     .where(eq(contacts.id, contactId))
     .run();
-  if (parsed.shape === "full") tallyProfileRead(now, gained);
-  return { known: true, shape: parsed.shape, read, gained, career };
+  if (careerRead) tallyProfileRead(now, gained);
+  return { known: true, shape: parsed.shape, read, gained, career, ...(empty ? { empty: true } : {}) };
 }
 
 /**
- * Profiles that gave no answer while others did — a member who left. Both
+ * Profiles with nothing to read, once the run has shown that is about
+ * them and not about LinkedIn: a member who left, a profile that shows
+ * this account only its top, a profile with nothing filled in. Both
  * stamps, so the queue moves past them instead of asking every day.
  */
 export function stampUnanswered(identifiers: string[], now = Date.now()): number {

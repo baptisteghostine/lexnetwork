@@ -27,6 +27,7 @@ import {
 } from "@/lib/imports/linkedin";
 import { parseCsv } from "@/lib/imports/csv";
 import { PROFILE_SOURCE, sameEmployer } from "@/lib/linkedin/profile-sections";
+import { HEADLINE_SEGMENT } from "@/lib/linkedin/voyager";
 import {
   isBaselineRun,
   normalizeForChange,
@@ -230,7 +231,8 @@ function upsertWorkHistory(
   contactId: number,
   row: LinkedInConnection,
   now: number,
-  previousCompany: string | null
+  previousCompany: string | null,
+  reread = false
 ): void {
   if (!row.company) return;
   const normalized = normalizeForChange("company", row.company);
@@ -248,6 +250,25 @@ function upsertWorkHistory(
   const same =
     currents.find((c) => c.companyNormalized === normalized) ??
     currents.find((c) => sameEmployer(c.companyNormalized, normalized));
+  if (reread && previousCompany) {
+    // The same headline read again (SPEC §5, re-read rule): the row the
+    // imports kept from it named the wrong firm. It is corrected where it
+    // stands — nobody left a job — or dropped when the real role is
+    // already here from the person's profile.
+    const was = normalizeForChange("company", previousCompany);
+    const misread = currents.find((c) => c.source === SOURCE && c.companyNormalized === was);
+    if (misread) {
+      if (same && same.id !== misread.id) {
+        db.delete(workHistory).where(eq(workHistory.id, misread.id)).run();
+      } else {
+        db.update(workHistory)
+          .set({ company: row.company, companyNormalized: normalized, title: row.position })
+          .where(eq(workHistory.id, misread.id))
+          .run();
+      }
+      return;
+    }
+  }
   if (same) {
     // A headline may restate its own row's title; a title read off the profile is the real one.
     if (same.source === SOURCE && (same.title ?? "") !== (row.position ?? "")) {
@@ -259,7 +280,7 @@ function upsertWorkHistory(
     // The same house under a plainer name ("Goldman Sachs" where the row
     // still says "Goldman Sachs | INSEAD MBA"): the headline's own row
     // takes the spelling the contact now has.
-    if (same.source === SOURCE && normalized.length < same.companyNormalized.length) {
+    if (same.source === SOURCE && normalized.length < same.companyNormalized.length && same.company.split(HEADLINE_SEGMENT)[0].trim() !== same.company.trim()) {
       db.update(workHistory)
         .set({ company: row.company, companyNormalized: normalized })
         .where(eq(workHistory.id, same.id))
@@ -701,7 +722,7 @@ export function executeLinkedInRows(opts: {
             profiled.add(cid);
           }
         }
-        upsertWorkHistory(cid, row, now, snapshot?.values.company ?? null);
+        upsertWorkHistory(cid, row, now, snapshot?.values.company ?? null, plan.reread === true);
       });
     } catch {
       report.stats.errors++;

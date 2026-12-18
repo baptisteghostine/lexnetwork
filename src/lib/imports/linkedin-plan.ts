@@ -3,7 +3,7 @@
 // engine applies plans; this file never touches the DB.
 
 import type { LinkedInConnection } from "@/lib/imports/linkedin";
-import { HEADLINE_SEGMENT } from "@/lib/linkedin/voyager";
+import { HEADLINE_SEGMENT, legacySplitHeadline, readHeadline } from "@/lib/linkedin/voyager";
 
 export type LinkedInScalarField =
   | "first_name"
@@ -27,6 +27,12 @@ export type LinkedInRowPlan = {
     stored: string;
     incoming: string;
   }[];
+  /**
+   * The company written is the same headline read again, not a new job
+   * (SPEC §5, re-read rule): the work-history row is corrected in place
+   * rather than ended.
+   */
+  reread?: boolean;
   /** SPEC §5 job changes — only real, baselined differences. */
   changes: { field: "company" | "title"; old: string; new: string }[];
 };
@@ -66,9 +72,21 @@ export function houseKey(value: string): string {
 }
 
 /**
+ * Words that follow a firm's name without making it another firm: the
+ * legal form, the place, the arm of the house.
+ */
+const HOUSE_SUFFIX = new Set(
+  "international group holdings holding limited ltd llp lp plc inc corp corporation co company and uk us usa europe emea apac asia global london partners".split(" ")
+);
+
+/**
  * Whether two company texts name the same house: the same firm key, or
- * one the other with more on the end ("Goldman Sachs" / "Goldman Sachs
- * International"). Whole words only, so "Citi" is not "Citizens Bank".
+ * one the other with more on the end — "Goldman Sachs" / "Goldman Sachs
+ * International", "Dawn Capital" / "Dawn Capital & Founder of AI Engine".
+ * Whole words only, so "Citi" is not "Citizens Bank". A one-word name is
+ * too little to go on — "Bain" is not "Bain Capital", "Apollo" is not
+ * "Apollo Hospitals" — unless all that follows is a legal form or a place
+ * ("Lazard" / "Lazard Ltd").
  */
 export function sameHouse(a: string, b: string): boolean {
   const ka = houseKey(a);
@@ -76,7 +94,12 @@ export function sameHouse(a: string, b: string): boolean {
   if (!ka || !kb) return false;
   if (ka === kb) return true;
   const [short, long] = ka.length < kb.length ? [ka, kb] : [kb, ka];
-  return long.startsWith(`${short} `);
+  if (!long.startsWith(`${short} `)) return false;
+  if (short.includes(" ")) return true;
+  return long
+    .slice(short.length + 1)
+    .split(" ")
+    .every((w) => HOUSE_SUFFIX.has(w));
 }
 
 /**
@@ -160,12 +183,29 @@ export function planConnection(
       continue; // case/suffix-only difference — keep stored casing (SPEC §5)
     }
     const source = snapshot.provenance[field];
+    if (field === "company" && row.headline) {
+      // Re-read rule (SPEC §5, 2026-12-18). What Rolo holds is exactly
+      // what the old reader made of this very headline, so the person has
+      // not moved: the headline is being read better. Corrected without a
+      // change row — and only when the headline names one firm; where it
+      // names two, what is stored stays and the owner is asked (§9g).
+      const before = legacySplitHeadline(row.headline).company;
+      if (before !== null && normalizeForChange(field, before) === normalizeForChange(field, stored)) {
+        if (readHeadline(row.headline).certain && (source === undefined || source === "linkedin")) {
+          plan.writes.push({ field, value: inc });
+          plan.reread = true;
+        }
+        continue;
+      }
+    }
     if (field === "company" && sameHouse(stored, inc)) {
       // The same firm said with other words (SPEC §5): never a move, and
-      // not a conflict with what the owner typed either. The plainer
-      // spelling is kept — an import's own text may be tidied, nothing else.
-      const plainer = normalizeForChange(field, inc).length < normalizeForChange(field, stored).length;
-      if (plainer && (source === undefined || source === "linkedin")) {
+      // not a conflict with what the owner typed either. An import's own
+      // text is tidied only when it still carries the rest of a headline
+      // ("Goldman Sachs | INSEAD MBA"); a fuller name is never traded for
+      // a shorter one.
+      const carriesTail = stored.split(HEADLINE_SEGMENT)[0].trim() !== stored.trim();
+      if (carriesTail && (source === undefined || source === "linkedin")) {
         plan.writes.push({ field, value: inc });
       }
       continue;

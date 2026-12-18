@@ -10,7 +10,7 @@
 // headline. Anything short of that is a question for the owner, not a fix.
 
 import { sameHouse } from "@/lib/imports/linkedin-plan";
-import { HEADLINE_SEGMENT, splitHeadline } from "@/lib/linkedin/voyager";
+import { HEADLINE_SEGMENT, readHeadline } from "@/lib/linkedin/voyager";
 
 export type EmployerEvidence = {
   title: string | null;
@@ -26,7 +26,7 @@ export type EmployerEvidence = {
    * naming a firm the person has since left.
    */
   sameHeadline: boolean;
-  /** The company was set by the owner, or by a source that is not LinkedIn: it stands. */
+  /** The company was set — or cleared — by the owner, or by a source that is not LinkedIn: it stands. */
   companyOwned: boolean;
 };
 
@@ -79,19 +79,19 @@ export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []
   const company = e.company?.replace(/\s+/g, " ").trim() || null;
   const title = e.title?.replace(/\s+/g, " ").trim() || null;
 
-  // (1) The title names the job in one of its parts — "TMT M&A @ Lazard |
-  // …" — read exactly as a fresh headline would be (`splitHeadline`).
-  if (title) {
-    const named = splitHeadline(title);
-    if (named.company && (company === null || !sameHouse(company, named.company))) {
-      const clear = e.titleFromHeadline && (company === null || (e.companyFromHeadline && e.sameHeadline));
-      const said = (named.title ?? title).split(HEADLINE_SEGMENT).pop()?.trim() ?? title;
+  const bothHalves = title !== null && company !== null && e.titleFromHeadline && e.companyFromHeadline && e.sameHeadline;
+
+  // (1) Both halves of one headline are here: put it back together and
+  // read it as it would be read today. (Reading the title alone would
+  // not do — "VP at Foo" + "Bar" was "VP at Foo at Bar", and is at Bar.)
+  if (bothHalves) {
+    const reading = readHeadline(`${title} at ${company}`);
+    if (reading.company && !sameHouse(company, reading.company)) {
       return {
-        kind: clear ? "fix" : "check",
-        company: named.company,
-        because: company
-          ? `The headline says “${said} at ${named.company}”; “${company}” came from a later part of it.`
-          : `The headline says “${said} at ${named.company}” and no employer is recorded.`,
+        // One firm named: corrected. Two the person could be at: the owner says.
+        kind: reading.certain ? "fix" : "check",
+        company: reading.company,
+        because: `The headline reads “${title} at ${company}”: the job is at ${reading.company}.`,
       };
     }
   }
@@ -108,7 +108,22 @@ export function readEmployer(e: EmployerEvidence, trackedFirms: KnownFirm[] = []
     }
   }
 
-  // (3) The title names a firm the owner follows, and the company is another or none.
+  // (3) The halves are not known to be one headline, but the title, in
+  // one of several parts, names another firm: "TMT M&A @ Lazard | …".
+  if (title && !bothHalves && title.split(HEADLINE_SEGMENT).length > 1) {
+    const named = readHeadline(title).company;
+    if (named && (company === null || !sameHouse(company, named))) {
+      return {
+        kind: "check",
+        company: named,
+        because: company
+          ? `The headline names ${named}, but the employer recorded is “${company}”.`
+          : `The headline names ${named} and no employer is recorded.`,
+      };
+    }
+  }
+
+  // (4) The title mentions a firm the owner follows, and the company is another or none.
   if (title) {
     const named = firmNamedIn(title, trackedFirms);
     if (named && (company === null || !sameHouse(company, named))) {

@@ -83,6 +83,7 @@ export function capturedProfileToConnection(p: CapturedProfile): LinkedInConnect
     company,
     position: title,
     titleFromHeadline: true,
+    headline: p.headline,
     location: p.location,
     connectedOn: null,
   };

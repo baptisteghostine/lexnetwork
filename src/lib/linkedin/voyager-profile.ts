@@ -29,6 +29,8 @@ export type VoyagerProfile = {
   about: string | null;
   roles: CapturedRole[];
   schools: CapturedSchool[];
+  /** The name on the profile, for checking it is still the person Rolo knows under this address. */
+  name: { first: string | null; last: string | null } | null;
 };
 
 type Rec = Record<string, unknown>;
@@ -143,7 +145,10 @@ export function parseVoyagerProfile(payload: unknown, publicIdentifier: string):
   const own = mine.length > 0 ? mine : distinct.size === 1 ? people : [];
   // The older shape keeps the identifier on a nested mini-profile and the
   // About text and place on the record around it: that record is theirs too.
-  const profile = [...records.filter((r) => isRecord(r.miniProfile) && own.includes(r.miniProfile)), ...own];
+  // (Nested, or — in the normalized form the extension asks for — referred to by URN.)
+  const ownUrns = new Set(own.flatMap((r) => ["entityUrn", "objectUrn", "dashEntityUrn"].map((k) => str(r[k])).filter((u): u is string => u !== null)));
+  const around = records.filter((r) => (isRecord(r.miniProfile) && own.includes(r.miniProfile)) || (str(r["*miniProfile"]) !== null && ownUrns.has(str(r["*miniProfile"]) as string)));
+  const profile = [...around, ...own];
   const firstOf = (key: string): string | null => {
     for (const r of profile) {
       const v = str(r[key]);
@@ -178,8 +183,8 @@ export function parseVoyagerProfile(payload: unknown, publicIdentifier: string):
       title: title ? title.slice(0, 200) : null,
       startDate: start,
       endDate: end,
-      // LinkedIn asks for a start on every role; one with no end is held now.
-      isCurrent: end === null,
+      // A role with a start and no end is held now; one with no dates at all says nothing either way.
+      isCurrent: start !== null && end === null,
       description,
     });
   }
@@ -213,7 +218,9 @@ export function parseVoyagerProfile(payload: unknown, publicIdentifier: string):
   const hasGroups = records.some((r) => /PositionGroup$/.test(typeOf(r)));
   // The top of a profile names the current job and nothing more: one role,
   // no description. Sections, or more than that, mean the whole profile.
-  const shape: VoyagerProfile["shape"] = hasSections || hasGroups || roles.length >= 2 || describedRoles > 0 ? "full" : "card";
+  // …and only when the response is about the person asked for: roles in
+  // an answer that does not name them are nobody's Rolo can vouch for.
+  const shape: VoyagerProfile["shape"] = own.length > 0 && (hasSections || hasGroups || roles.length >= 2 || describedRoles > 0) ? "full" : "card";
 
   // ---------- the place ----------
   let location: string | null = null;
@@ -259,6 +266,7 @@ export function parseVoyagerProfile(payload: unknown, publicIdentifier: string):
     about: bounded(firstOf("summary"), BIO_MAX),
     roles: shape === "full" ? roles : [],
     schools: shape === "full" ? schools : [],
+    name: own.length > 0 ? { first: firstOf("firstName"), last: firstOf("lastName") } : null,
   };
 }
 

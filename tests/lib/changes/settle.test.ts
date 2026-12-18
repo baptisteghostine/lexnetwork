@@ -27,6 +27,17 @@ describe("sameHouse", () => {
     expect(sameHouse("", "Acme")).toBe(false);
   });
 
+  it("does not take a one-word name for the longer firm that starts with it", () => {
+    // Found by review: each of these is a move between two firms.
+    for (const [a, b] of [["Bain", "Bain Capital"], ["Apollo", "Apollo Hospitals"], ["Meta", "Meta Financial Group"], ["Capital", "Capital One"], ["Oxford", "Oxford Economics"], ["First", "First Republic"]]) {
+      expect(sameHouse(a, b), `${a} / ${b}`).toBe(false);
+    }
+    // …unless all that follows is a legal form or a place.
+    expect(sameHouse("Lazard", "Lazard Ltd")).toBe(true);
+    expect(sameHouse("Rothschild", "Rothschild and Co")).toBe(true);
+    expect(sameHouse("Evercore", "Evercore International")).toBe(true);
+  });
+
   it("keys on the part before the first bar", () => {
     expect(houseKey("Goldman Sachs | INSEAD MBA | CFA Charterholder")).toBe("goldman sachs");
     expect(houseKey("Acme, Inc.")).toBe("acme");
@@ -104,6 +115,34 @@ describe("planConnection — the same firm reworded is not a move", () => {
     const plan = planConnection(row("Goldman Sachs"), stored("Goldman Sachs | INSEAD MBA | CFA Charterholder"));
     expect(plan.changes).toEqual([]);
     expect(plan.writes).toEqual([{ field: "company", value: "Goldman Sachs" }]);
+  });
+
+  it("does not trade a fuller name for a shorter one", () => {
+    const plan = planConnection(row("Goldman Sachs"), stored("Goldman Sachs International"));
+    expect(plan.writes).toEqual([]);
+    expect(plan.changes).toEqual([]);
+  });
+
+  it("corrects a headline that used to be read differently, without calling it a move", () => {
+    // Stored is what the old reader made of this very headline.
+    const headline = "TMT M&A @ Lazard | Economics @ Imperial College London";
+    const plan = planConnection({ ...row("Lazard"), headline }, stored("Imperial College London"));
+    expect(plan.changes).toEqual([]);
+    expect(plan.writes).toEqual([{ field: "company", value: "Lazard" }]);
+    expect(plan.reread).toBe(true);
+    // …but leaves it, for the owner, when the headline names two firms they could be at.
+    const two = planConnection({ ...row("Lazard"), headline: "Analyst at Lazard | Board member at Charity X" }, stored("Charity X"));
+    expect(two.writes).toEqual([]);
+    expect(two.changes).toEqual([]);
+    expect(two.reread).toBeUndefined();
+    // …and what the owner typed is not rewritten by it.
+    expect(planConnection({ ...row("Lazard"), headline }, stored("Imperial College London", "user")).writes).toEqual([]);
+  });
+
+  it("a new headline is still a move", () => {
+    const plan = planConnection({ ...row("Evercore"), headline: "VP at Evercore" }, stored("Lazard"));
+    expect(plan.changes).toEqual([{ field: "company", old: "Lazard", new: "Evercore" }]);
+    expect(plan.reread).toBeUndefined();
   });
 
   it("neither rewrites nor disputes what the owner typed", () => {

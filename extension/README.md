@@ -124,8 +124,9 @@ full · 81 gained something new · 412 roles between them.* If it says
 career history could not be read, LinkedIn answered but not with what
 Rolo expected: places are still filled in, Rolo has kept what the answer
 looked like (no names, no text), and the fix is on the server. If
-LinkedIn refuses a request, the run stops at once and that request is
-not sent again.
+LinkedIn refuses a request, the run stops at once. No other request is
+tried because of it: from then on only places are read, and the popup
+says why, until Rolo's list of requests is changed on the server.
 
 Tick **Fill in profiles daily on its own** to have this run once a day
 without you — in a LinkedIn tab if one is open, otherwise a background

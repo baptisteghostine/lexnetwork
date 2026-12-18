@@ -160,47 +160,111 @@ export function parseConnectionsResponse(payload: unknown): ConnectionsPage {
  */
 export const HEADLINE_SEGMENT = /\s+(?:\|+|•|·|\/\/)\s+/;
 
-/** "Former Associate at PPF": the firm named is one they left. */
+/** "Former Associate at PPF": said outright, the firm named is one they left. */
 const LEFT_ROLE = /^(former|formerly|previously|prev\.?|past)\b/i;
+/** Weaker signs of the same, which only decide between several parts: "Ex-Analyst at X", "Alumnus at Y". */
+const PAST_ROLE = /^(ex\b|alumn(us|a|i)\b|alum\b)/i;
+/** A part about studying, by what the person calls themselves… */
+const STUDY_ROLE =
+  /\b(student|studying|msc|mba|bsc|mphil|phd|llm|llb|candidate|graduate|undergraduate|postgraduate|master'?s?|bachelor'?s?|scholar|class of)\b/i;
+/** …or by where it is. */
+const SCHOOL = /\b(university|universit[ée]|universit[aä]t|college|school|institute|academy|polytechnique|insead|lbs|lse|hec|essec|escp|epfl|ethz?|bocconi|wharton|ucl|sciences po)\b/i;
 
-/**
- * Splits "Senior Engineer at Acme" into title + company. Deliberately
- * conservative — a headline is freeform text, and a wrong split writes a
- * wrong company onto a contact. Only the unambiguous separators are
- * honoured; anything else stays whole as the title.
- *
- * A headline in several parts is read part by part, and the first part
- * that names a firm wins: in "TMT M&A @ Lazard | Economics @ Imperial
- * College London" the job is at Lazard, and Imperial is where they
- * studied. (Until 2026-12-18 the last "at" of the whole headline won,
- * which filed that person under Imperial and left "Goldman Sachs | INSEAD
- * MBA | CFA" as a company name.) The company never carries the parts that
- * follow it. A part that says the role is over ("Former Associate at
- * PPF") names no current firm.
- */
-export function splitHeadline(headline: string | null): {
+export type HeadlineReading = {
   title: string | null;
   company: string | null;
-} {
-  if (headline === null) return { title: null, company: null };
-  const trimmed = headline.trim();
-  if (!trimmed) return { title: null, company: null };
+  /**
+   * False when the headline names more than one firm the person could be
+   * working at now and this is only the first of them. A reader that has
+   * to choose still chooses; a correction of what is already stored waits
+   * for the owner instead (SPEC §9g).
+   */
+  certain: boolean;
+};
 
+type Candidate = { role: string; company: string; cut: number; kind: "current" | "study" | "past" | "unlikely" };
+
+/**
+ * Reads "Senior Engineer at Acme" as title + company. Deliberately
+ * conservative — a headline is freeform text, and a wrong reading writes
+ * a wrong company onto a contact. Only the unambiguous separators are
+ * honoured; anything else stays whole as the title.
+ *
+ * A headline in several parts is read part by part. Each part that says
+ * "… at Firm" is a candidate (within a part the last "at" wins: "VP at
+ * Foo at Bar" is at Bar). With one candidate, that is the employer —
+ * unless it says the role is over. With several, the parts about a past
+ * role ("Ex-Analyst at Goldman Sachs"), about studying ("MSc student at
+ * LBS", "… at Imperial College London") or that are not a firm at all
+ * ("Good at numbers") stand back, and the first that is left wins: in
+ * "TMT M&A @ Lazard | Economics @ Imperial College London" the job is at
+ * Lazard; in "MSc student at LBS | Incoming Analyst at Goldman Sachs" it
+ * is at Goldman Sachs. Until 2026-12-18 the last "at" of the whole
+ * headline won, which filed the first of those under Imperial and left
+ * "Goldman Sachs | INSEAD MBA | CFA" as a company name. The company
+ * never carries the parts that follow it.
+ */
+export function readHeadline(headline: string | null): HeadlineReading {
+  if (headline === null) return { title: null, company: null, certain: true };
+  const trimmed = headline.trim();
+  if (!trimmed) return { title: null, company: null, certain: true };
+
+  const candidates: Candidate[] = [];
   let offset = 0;
   for (const part of trimmed.split(HEADLINE_SEGMENT)) {
     const at = trimmed.indexOf(part, offset);
     offset = at + part.length;
-    // Within one part the last separator wins: "VP at Foo at Bar" means
-    // the company is Bar.
     const match = [...part.matchAll(/\s+(?:at|@)\s+/gi)].pop();
     if (!match || match.index === undefined) continue;
     const role = part.slice(0, match.index).trim();
     const company = part.slice(match.index + match[0].length).trim();
     if (!role || !company || LEFT_ROLE.test(role)) continue;
-    // The title keeps what came before this part: a tagline, not a position.
-    return { title: trimmed.slice(0, at + match.index).trim(), company };
+    const kind: Candidate["kind"] = PAST_ROLE.test(role)
+      ? "past"
+      : STUDY_ROLE.test(role) || SCHOOL.test(company)
+        ? "study"
+        : /^\p{Ll}/u.test(company)
+          ? "unlikely"
+          : "current";
+    candidates.push({ role, company, cut: at + match.index, kind });
   }
-  return { title: trimmed, company: null };
+  const whole: HeadlineReading = { title: trimmed, company: null, certain: true };
+  if (candidates.length === 0) return whole;
+  const chosen = (c: Candidate, certain: boolean): HeadlineReading => ({ title: trimmed.slice(0, c.cut).trim() || null, company: c.company, certain });
+  // One firm named: it is the employer, however the role is worded.
+  if (candidates.length === 1) return chosen(candidates[0], true);
+  const key = (c: Candidate) => c.company.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const current = candidates.filter((c) => c.kind === "current");
+  if (current.length > 0) return chosen(current[0], new Set(current.map(key)).size === 1);
+  // Nothing that reads as a job held now: where they study, if anywhere.
+  const study = candidates.find((c) => c.kind === "study");
+  return study ? chosen(study, false) : whole;
+}
+
+/** `readHeadline` without the doubt: the title and company a row is given. */
+export function splitHeadline(headline: string | null): {
+  title: string | null;
+  company: string | null;
+} {
+  const { title, company } = readHeadline(headline);
+  return { title, company };
+}
+
+/**
+ * How a headline was read until 2026-12-18: split at its last " at ".
+ * Kept for one purpose — recognising, when the same headline arrives
+ * again, that what Rolo holds is that old reading and not a job the
+ * person has since left (SPEC §5, re-read rule).
+ */
+export function legacySplitHeadline(headline: string | null): { title: string | null; company: string | null } {
+  const trimmed = headline?.trim() ?? "";
+  if (!trimmed) return { title: null, company: null };
+  const match = [...trimmed.matchAll(/\s+(?:at|@)\s+/gi)].pop();
+  if (!match || match.index === undefined) return { title: trimmed, company: null };
+  const title = trimmed.slice(0, match.index).trim();
+  const company = trimmed.slice(match.index + match[0].length).trim();
+  if (!title || !company) return { title: trimmed, company: null };
+  return { title, company };
 }
 
 /** Canonical URL form for a public identifier: what the profile-URL identity rung matches on. */
@@ -231,6 +295,7 @@ export function voyagerToConnection(
     company,
     position: title,
     titleFromHeadline: true,
+    headline: connection.headline,
     // Verified against a live payload (2026-08-23): the connections
     // endpoint returns no geographic field of any name. Locations come
     // from the per-profile enricher (SPEC §9d), never from here.
