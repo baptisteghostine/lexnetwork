@@ -31,7 +31,7 @@ When the owner states a goal ("coffee chats with tech bankers at the top firms")
 Search with `search_contacts` and `list_companies`; read the shortlist with `get_contacts`. What a headline does not say is often elsewhere:
 
 - `firmTiers` narrows to firms in a tier the owner approved ("Bulge bracket", "Elite boutique"). `list_companies` shows each firm's tier and the tier names in use.
-- `careerContains` searches role descriptions and bios ("software", "TMT") — only people whose profile the owner has captured have these, so an empty result means "not known", not "nobody".
+- `careerContains` searches the headline, every role's title, what the person wrote under each role, and their About text ("software", "TMT", "Technology, Media"). Each match says where it was found (`careerMatch`). Role text and About exist only for people whose profile Rolo has read — `rolo_overview` gives `profilesRead` — so until the network is read, an empty or short result means "not known yet", not "nobody".
 - `education` finds a shared school; `company` with `companyMode: "ex"` finds people who used to work somewhere.
 - `get_contacts` shows each past role with what the person wrote about it. That is where a team or sector is usually said.
 

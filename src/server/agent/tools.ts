@@ -217,6 +217,16 @@ const overview = defineTool({
           withLocation: count(`SELECT count(*) AS n FROM contacts WHERE ${active} AND location IS NOT NULL AND location <> ''`),
           onKeepInTouchCadence: count(`SELECT count(*) AS n FROM contacts WHERE ${active} AND cadence_days IS NOT NULL`),
           everInteractedWith: count(`SELECT count(*) AS n FROM contacts WHERE ${active} AND last_interaction_at IS NOT NULL`),
+          // How much of the network has more than a headline (SPEC §9d):
+          // what careerContains can reach beyond titles.
+          profilesRead: count(`SELECT count(*) AS n FROM contacts WHERE ${active} AND career_checked_at IS NOT NULL`),
+          withCareerHistory: count(
+            `SELECT count(DISTINCT w.contact_id) AS n FROM work_history w JOIN contacts c ON c.id = w.contact_id WHERE c.${active} AND w.source = 'linkedin_profile'`
+          ),
+          withRoleDescriptions: count(
+            `SELECT count(DISTINCT w.contact_id) AS n FROM work_history w JOIN contacts c ON c.id = w.contact_id WHERE c.${active} AND w.description IS NOT NULL AND w.description <> ''`
+          ),
+          withAbout: count(`SELECT count(*) AS n FROM contacts WHERE ${active} AND bio IS NOT NULL AND bio <> ''`),
         },
         records: {
           interactions: count("SELECT count(*) AS n FROM interactions"),
@@ -270,7 +280,11 @@ function contactIdsAtTiers(tiers: string[]): Set<number> {
   return out;
 }
 
-/** Everyone one of whose roles, or whose bio, mentions this. */
+/**
+ * Everyone whose career mentions this: the headline, a past or present
+ * role's title, what they wrote under a role, or their About text
+ * (owner request 2026-12-18 — a team is usually said in the last two).
+ */
 function contactIdsWithCareerText(text: string): Set<number> {
   const like = `%${text.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const rows = rawDb
@@ -278,10 +292,61 @@ function contactIdsWithCareerText(text: string): Set<number> {
       `SELECT contact_id AS id FROM work_history
          WHERE LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '\\'
        UNION
-       SELECT id FROM contacts WHERE LOWER(COALESCE(bio,'')) LIKE ? ESCAPE '\\'`
+       SELECT id FROM contacts WHERE LOWER(COALESCE(bio,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\'`
     )
-    .all(like, like, like) as { id: number }[];
+    .all(like, like, like, like) as { id: number }[];
   return new Set(rows.map((r) => r.id));
+}
+
+type CareerMatch = { in: string[]; excerpt: string };
+
+/** The words around the first place `needle` appears. */
+function excerptAround(text: string, needle: string, radius = 90): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const at = flat.toLowerCase().indexOf(needle.toLowerCase());
+  if (at === -1) return clip(flat, radius * 2) ?? "";
+  const from = Math.max(0, at - radius);
+  const to = Math.min(flat.length, at + needle.length + radius);
+  return `${from > 0 ? "…" : ""}${flat.slice(from, to).trim()}${to < flat.length ? "…" : ""}`;
+}
+
+/**
+ * For the people on one page of results: where the text was found, and
+ * the words around it — so "says it only under a role" can be told from
+ * "says it in the headline" without opening each person.
+ */
+function careerMatches(ids: number[], text: string): Map<number, CareerMatch> {
+  const out = new Map<number, CareerMatch>();
+  if (ids.length === 0) return out;
+  const needle = text.toLowerCase();
+  const has = (v: string | null) => v !== null && v.toLowerCase().includes(needle);
+  const marks = ids.map(() => "?").join(",");
+  const people = rawDb.prepare(`SELECT id, title, bio FROM contacts WHERE id IN (${marks})`).all(...ids) as { id: number; title: string | null; bio: string | null }[];
+  const roles = rawDb
+    .prepare(`SELECT contact_id AS id, company, title, description FROM work_history WHERE contact_id IN (${marks}) ORDER BY is_current DESC, COALESCE(start_date, '') DESC, id`)
+    .all(...ids) as { id: number; company: string; title: string | null; description: string | null }[];
+  for (const p of people) {
+    const mine = roles.filter((r) => r.id === p.id);
+    const titled = mine.find((r) => has(r.title));
+    const described = mine.find((r) => has(r.description));
+    const places = [
+      has(p.title) ? "headline" : null,
+      titled ? "job title" : null,
+      described ? "role description" : null,
+      has(p.bio) ? "about" : null,
+    ].filter((x): x is string => x !== null);
+    if (places.length === 0) continue;
+    // The excerpt is the evidence a title does not give: the description first.
+    const excerpt = described
+      ? `${described.title ?? "Role"} at ${described.company}: ${excerptAround(described.description as string, text)}`
+      : has(p.bio)
+        ? excerptAround(p.bio as string, text)
+        : titled
+          ? `${titled.title} at ${titled.company}`
+          : excerptAround(p.title as string, text);
+    out.set(p.id, { in: places, excerpt: clip(excerpt, 320) ?? "" });
+  }
+  return out;
 }
 
 const searchContactsTool = defineTool({
@@ -311,7 +376,9 @@ const searchContactsTool = defineTool({
       .min(2)
       .max(200)
       .optional()
-      .describe("A past or present role's title or description, or the bio, contains this — \"software\", \"TMT\". Only people whose profile the owner has captured have role descriptions."),
+      .describe(
+        "Their career mentions this — \"software\", \"TMT\", \"Technology, Media\": the headline, a past or present role's title, what they wrote under a role, or their About text. Each match comes back with `careerMatch`: where it was found and the words around it. Role descriptions and About exist for people whose profile has been read (rolo_overview says how many); for the rest only the headline is searched."
+      ),
     tagIds: idList(20).optional().describe("Has any of these tags (ids from rolo_overview)."),
     groupIds: idList(20).optional().describe("Is in any of these groups, sub-groups included."),
     lastInteractionBefore: dateArg.optional().describe("Last interaction earlier than this date."),
@@ -407,7 +474,12 @@ const searchContactsTool = defineTool({
       ids = ids.filter((id) => allowed.has(id));
     }
 
-    const page = compactContacts(ids.slice(offset, offset + limit), ctx.now);
+    const pageIds = ids.slice(offset, offset + limit);
+    const matches = args.careerContains ? careerMatches(pageIds, args.careerContains) : null;
+    const page = compactContacts(pageIds, ctx.now).map((c) => {
+      const match = matches?.get(c.id);
+      return match ? { ...c, careerMatch: match } : c;
+    });
     const parts = [
       args.query ? `"${clip(args.query, 40)}"` : null,
       args.company ? `company ${clip(args.company, 30)}` : null,
